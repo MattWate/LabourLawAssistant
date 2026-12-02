@@ -51,7 +51,19 @@ exports.handler = async (event) => {
       bytes: pdf.buffer.length,
       sha256: hash,
       pdf_header: header,
-      font_probe: 'quicksand+pdfkit'
+      font_probe: 'quicksand+pdfkit',
+      letterhead_probe: pdf.letterhead?.source || null,
+      letterhead_template: pdf.letterhead?.template_name || null,
+      letterhead_image_path: pdf.letterhead?.image_path || null,
+      letterhead_image_sha256: pdf.letterhead?.image_sha256 || null,
+      letterhead_render_mode: pdf.letterhead?.render_mode || null,
+      letterhead_dimensions: pdf.letterhead ? {
+        width_pt: pdf.letterhead.render_width_pt,
+        height_pt: pdf.letterhead.render_height_pt,
+        body_top_pt: pdf.letterhead.body_top_pt,
+        pixel_width: pdf.letterhead.pixel_width,
+        pixel_height: pdf.letterhead.pixel_height
+      } : null
     });
   } catch (error) {
     console.error('Release PDF readiness probe failed', error);

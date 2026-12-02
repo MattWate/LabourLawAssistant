@@ -50,7 +50,11 @@ const V={
   'activity-log':()=>assert(any('admin-workstation.html','Activity','audit')&&has('netlify/functions/ask.js','_intake_events'),'activity/audit log missing'),
   'payment-confirmation-detail':()=>assert(has('admin-workstation.html','Payment amount','Confirmation channel','payment_confirmation_channel','payment_amount'),'payment confirmation detail missing'),
   'review-link-state':()=>assert(has('netlify/functions/manage_letter_release.js','client_review_token_hash','client_review_expires_at')&&has('admin-workstation.html','Awaiting Client Approval'),'review-link state missing'),
-  'branding':()=>assert(has('netlify/functions/lib/pdfDocument.js','VRS LABOUR LAW CONSULTANTS','VRS Labour Law Consultants'),'VRS branding missing'),
+  'branding':()=>assert(
+    has('netlify/functions/lib/pdfDocument.js',"require('pizzip')",'official-vrs-docx-template','drawOfficialLetterhead','TEMPLATE_NAME') &&
+    !read('netlify/functions/lib/pdfDocument.js').includes("fontSize(15).text('VRS LABOUR LAW CONSULTANTS')"),
+    'final employer-facing PDF is not tied to the official VRS letterhead template'
+  ),
   'factual-qa':()=>assert(has('netlify/functions/lib/claudeDrafting.js','mandatoryDraftingDefects')&&fs.existsSync(path.join(ROOT,'netlify/functions/lib/revisionIntegrity.js')),'deterministic factual QA missing'),
   'document-preview':()=>assert(has('admin-workstation.html','Preview Final PDF','btn-preview-')&&has('netlify/functions/manage_letter_release.js',"action === 'preview'",'final_release_preview_hash'),'final document preview missing'),
   'release-client-notice':()=>assert(has('netlify/functions/manage_letter_release.js','sendClientReviewInvitation')&&any('netlify/functions/manage_letter_release.js','client','review'),'client release/review notice path missing'),
