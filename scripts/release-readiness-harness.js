@@ -38,6 +38,7 @@ const review=read('netlify/functions/client_letter_review.js');
 const release=read('netlify/functions/manage_letter_release.js');
 const admin=read('admin-workstation.html');
 const netlify=read('netlify.toml');
+const pdfDocument=read('netlify/functions/lib/pdfDocument.js');
 
 // P5/P6/F8 — Card 03 must not become HIGH merely because "shop steward" is mentioned.
 const card03=scoreCase({
@@ -165,6 +166,17 @@ const wrongDisciplinary=validateLetterPolicy({
   draft:{part_a_letter:{opening_paragraphs:[],legal_claims:[],settlement_intro:'',settlement_terms:['Pay statutory severance and issue a UI-19.'],conclusion_paragraphs:[]}}
 });
 check(!wrongDisciplinary.ok,'L18-GUARD','termination remedies are rejected for a pre-dismissal disciplinary track unless specifically supported');
+
+// P14 — final employer-facing PDF must use the official VRS letterhead template, not plain text branding.
+check(
+  pdfDocument.includes("require('pizzip')") &&
+  pdfDocument.includes("TEMPLATE_NAME") &&
+  pdfDocument.includes("official-vrs-docx-template") &&
+  pdfDocument.includes("drawOfficialLetterhead") &&
+  !pdfDocument.includes("fontSize(15).text('VRS LABOUR LAW CONSULTANTS')"),
+  'P14',
+  'preview/release PDF renders the letterhead image from the official VRS DOCX template'
+);
 
 // P21/P28 — PDF release and preview/retry semantics.
 check(netlify.includes('pdfkit') && netlify.includes('included_files'),'P21-PACKAGE','Netlify config explicitly handles PDFKit assets');
