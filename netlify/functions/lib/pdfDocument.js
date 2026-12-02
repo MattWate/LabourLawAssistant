@@ -200,10 +200,14 @@ function officialLetterheadInfo() {
 }
 
 function drawOfficialLetterhead(doc, letterhead, placement) {
+  const bodyX = doc.page.margins.left;
+  const bodyY = doc.page.margins.top;
   doc.image(letterhead.image, placement.x, placement.y, {
     width: placement.width,
     height: placement.height
   });
+  doc.x = bodyX;
+  doc.y = bodyY;
 }
 
 function renderReleasedLetterPdf({ caseId, facts = {}, draft = '', approvedAt }) {
