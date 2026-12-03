@@ -134,24 +134,24 @@ check(drafting.includes('verifiedAuthoritySummary') && drafting.includes('valida
 check(!drafting.includes('old Schedule 8 text'),'L19','legacy Schedule 8 context is not deliberately injected');
 
 // L2/L16/L18 — policy/track rules must be explicit rather than free-form.
-check(!drafting.includes('Give the recipient seven calendar days to respond.') && drafting.includes('DETERMINISTIC LETTER POLICY'),'L2','response period comes from deterministic business-day policy rather than a fixed seven-calendar-day rule');
+check(!drafting.includes('Give the recipient seven calendar days to respond.') && drafting.includes('DETERMINISTIC LETTER POLICY'),'L2','response period is the canonical VRS seven-business-day policy and never a calendar-day rule');
 check(exists('netlify/functions/lib/letterPolicy.js'),'L16','time-bar disclosure policy module exists');
 const nearExpiryPolicy=buildLetterPolicy({
   track:'UD-MISCONDUCT',
   ccma_deadline_status:{status:'WITHIN_WINDOW',daysRemaining:4}
 });
-check(nearExpiryPolicy.response.business_days===3 && nearExpiryPolicy.time_bar.disclose===true && nearExpiryPolicy.time_bar.level==='urgent_live','L16-LIVE','near-expiry referral produces an urgent independent deadline warning');
+check(nearExpiryPolicy.response.business_days===7 && nearExpiryPolicy.time_bar.disclose===true && nearExpiryPolicy.time_bar.level==='urgent_live','L16-LIVE','near-expiry referral keeps the VRS seven-business-day response rule while separately surfacing an urgent statutory deadline warning');
 const lapsedPolicy=buildLetterPolicy({
   track:'UD-MISCONDUCT',
   ccma_deadline_status:{status:'LAPSED-CONDONATION',daysOverdue:5}
 });
-check(lapsedPolicy.response.business_days===3 && /condonation/i.test(lapsedPolicy.time_bar.instruction),'L16-LAPSED','lapsed referral explicitly surfaces condonation');
+check(lapsedPolicy.response.business_days===7 && /condonation/i.test(lapsedPolicy.time_bar.instruction),'L16-LAPSED','lapsed referral keeps the VRS response rule and explicitly surfaces condonation');
 const urgentDraft=validateLetterPolicy({
   caseBrief:{track:'UD-MISCONDUCT',ccma_deadline_status:{status:'WITHIN_WINDOW',daysRemaining:4}},
   draft:{part_a_letter:{
     opening_paragraphs:['The statutory referral deadline remains independent of these settlement discussions and is not suspended or extended by this correspondence.'],
     legal_claims:[],
-    settlement_intro:'We invite a response within 3 business days.',
+    settlement_intro:'We invite a response within 7 business days.',
     settlement_terms:['Compensation calibrated to the dismissal risk.'],
     conclusion_paragraphs:[]
   }}
