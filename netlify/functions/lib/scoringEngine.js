@@ -79,6 +79,11 @@ function hardDisqualifier(facts = {}, track) {
   return null;
 }
 
+function factIsClientConfirmed(facts = {}, field) {
+  const meta = facts._fact_metadata?.[field] || {};
+  return meta.confirmed === true || ['client_confirmed', 'client_explicit_extraction', 'client_answer', 'admin_confirmed'].includes(String(meta.source || '').toLowerCase());
+}
+
 function meritBonus(facts = {}) {
   const story = `${facts.initial_query || ''} ${facts.incident_description || ''}`;
   const protectedGround = clean(facts.protected_ground);
@@ -89,7 +94,8 @@ function meritBonus(facts = {}) {
   // reserved for a directly captured protected ground or narrative linking the
   // adverse action to union membership/activity. This prevents ordinary hearing
   // representation by a shop steward from becoming an s187 trigger.
-  const explicitUnionGround = hasAny(protectedGround, ['union activity', 'trade union', 'union membership', 'shop steward duties']);
+  const explicitUnionGround = factIsClientConfirmed(facts, 'protected_ground') &&
+    hasAny(protectedGround, ['union activity', 'trade union', 'union membership', 'shop steward duties']);
   const unionCausationInStory = hasAny(story, [
     'because of my union', 'because i am a union', 'because i was a shop steward',
     'for my union activity', 'for being a shop steward', 'due to union activity',
