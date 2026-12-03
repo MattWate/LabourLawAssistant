@@ -1,0 +1,46 @@
+name: Launch Blocker Replay
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'index.html'
+      - 'admin-workstation.html'
+      - 'netlify/functions/**'
+      - 'scripts/launch-blocker-replay.js'
+      - '.github/workflows/launch-blocker-replay.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'index.html'
+      - 'admin-workstation.html'
+      - 'netlify/functions/**'
+      - 'scripts/launch-blocker-replay.js'
+      - '.github/workflows/launch-blocker-replay.yml'
+  workflow_dispatch:
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install dependencies
+        run: npm install --ignore-scripts
+      - name: Replay VRS launch blockers
+        run: node scripts/launch-blocker-replay.js
+      - name: Publish replay summary
+        if: always()
+        run: |
+          if [ -f artifacts/launch-blockers/launch-blocker-replay.md ]; then
+            cat artifacts/launch-blockers/launch-blocker-replay.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload replay evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: justine-launch-blocker-replay-${{ github.sha }}
+          path: artifacts/launch-blockers/
+          if-no-files-found: warn
+          retention-days: 30
