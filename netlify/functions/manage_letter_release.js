@@ -237,7 +237,13 @@ exports.handler = async (event) => {
         final_release_previewed_by: null,
         final_release_preview_hash: null,
         final_release_preview_pdf_sha256: null,
-        final_release_preview_filename: null
+        final_release_preview_filename: null,
+        ...(facts.wp_quality_gate_failed === true ? {
+          wp_quality_gate_overridden: true,
+          wp_quality_gate_override_reason: qaOverrideReason,
+          wp_quality_gate_overridden_at: now,
+          wp_quality_gate_overridden_by: user.email || user.id
+        } : {})
       };
       const generated = await generateApprovedDocument({ caseData, facts: baseFacts, draft, user, approvedAt: now });
       const approvedFacts = {
