@@ -76,32 +76,10 @@ function normaliseDeadlineStatus(value) {
 }
 
 function responsePolicy(caseBrief={}) {
-  const deadline=normaliseDeadlineStatus(caseBrief.ccma_deadline_status);
-  if (deadline.status === 'LAPSED-CONDONATION') {
-    return {
-      business_days:3,
-      rationale:'Urgent response because the ordinary referral period appears to have lapsed and condonation may be required.',
-      statutory_deadline_independent:true
-    };
-  }
-  if (deadline.status === 'WITHIN_WINDOW' && deadline.daysRemaining !== null && deadline.daysRemaining <= 7) {
-    return {
-      business_days:3,
-      rationale:'Urgent response because the statutory referral window is close to expiry.',
-      statutory_deadline_independent:true
-    };
-  }
-  if (deadline.status === 'WITHIN_WINDOW') {
-    return {
-      business_days:5,
-      rationale:'Prompt commercial response while preserving the independent statutory referral timetable.',
-      statutory_deadline_independent:true
-    };
-  }
   return {
-    business_days:7,
-    rationale:'Standard commercial response period where no imminent statutory deadline is confirmed.',
-    statutory_deadline_independent:true
+    business_days: 7,
+    rationale: 'VRS standard response period. Statutory referral deadlines remain independent and are handled separately by the time-bar policy.',
+    statutory_deadline_independent: true
   };
 }
 
@@ -160,16 +138,17 @@ function validateLetterPolicy({draft={},caseBrief={}}={}) {
   const lower=text.toLowerCase();
   const defects=[];
 
-  if (/seven\s+calendar\s+days/i.test(text)) {
-    defects.push('Do not use a fixed seven-calendar-day response period; use the deterministic business-day response policy.');
-  }
-
-  const dayMatch=text.match(/\b(\d{1,2})\s+(business|calendar)\s+days?\b/i);
-  if (dayMatch) {
-    const days=Number(dayMatch[1]);
-    const kind=String(dayMatch[2]).toLowerCase();
+  const numberWords = {
+    one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,
+    eleven:11,twelve:12,thirteen:13,fourteen:14
+  };
+  const responseMatches=[...text.matchAll(/\b(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen)\s+(business|calendar)\s+days?\b/gi)];
+  for (const match of responseMatches) {
+    const token=String(match[1]).toLowerCase();
+    const days=/^\d+$/.test(token) ? Number(token) : numberWords[token];
+    const kind=String(match[2]).toLowerCase();
     if (kind !== 'business' || days !== policy.response.business_days) {
-      defects.push(`Response period must be ${policy.response.business_days} business days for this case policy, not ${dayMatch[0]}.`);
+      defects.push(`Response period must be ${policy.response.business_days} business days, not ${match[0]}.`);
     }
   }
 
