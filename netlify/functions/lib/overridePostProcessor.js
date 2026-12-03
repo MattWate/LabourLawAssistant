@@ -53,6 +53,13 @@ const clean = value => String(value || '').toLowerCase();
 const hasAny = (value, terms) => terms.some(term => clean(value).includes(term));
 const dedupe = values => [...new Set((values || []).filter(Boolean))];
 
+function factIsClientConfirmed(facts = {}, field) {
+  const meta = facts._fact_metadata?.[field] || {};
+  return meta.confirmed === true ||
+    ['client_confirmed','client_explicit_extraction','client_answer','user_answer','web_answer','whatsapp_answer','admin_confirmed']
+      .includes(String(meta.source || '').trim().toLowerCase());
+}
+
 function normaliseFlags(flags = []) {
   if (!Array.isArray(flags)) return [];
   return dedupe(flags.map(flag => FLAG_ALIASES[String(flag || '').trim().toUpperCase()]).filter(Boolean));
@@ -112,7 +119,18 @@ function detectOverrideFlags(facts = {}, fullStory = '') {
   if (refusedInstruction && unlawfulContext) flags.push('UNLAWFUL_INSTRUCTION_REFUSAL');
 
   if (facts.paid_suspension === false || hasAny(text, ['suspended without pay', 'suspension without pay'])) flags.push('SUSPENSION_WITHOUT_PAY');
-  if (hasAny(text, ['union activity', 'shop steward', 'trade union', 'union member', 'strike participation'])) flags.push('UNION_ACTIVITY');
+
+  const story = clean(`${facts.initial_query || ''} ${fullStory || ''}`);
+  const confirmedUnionGround = factIsClientConfirmed(facts, 'protected_ground') &&
+    hasAny(facts.protected_ground || '', ['union activity','trade union','union membership','shop steward duties']);
+  const unionCausation = hasAny(story, [
+    'because of my union','because i am a union','because i was a shop steward',
+    'for my union activity','for being a shop steward','due to union activity',
+    'retaliation for union','because of union membership','because of my shop steward duties',
+    'dismissed for union activity','dismissed because of union','targeted for union activity'
+  ]);
+  if (confirmedUnionGround || unionCausation) flags.push('UNION_ACTIVITY');
+
   if (hasAny(text, ['two months salary', 'salary arrears', 'unpaid salary', 'non-payment of salary', 'not paid for two'])) flags.push('SUSTAINED_NON_PAYMENT');
   if (hasAny(text, ['hiv', 'lawful sick leave', 'dismissed on sick leave'])) flags.push('HIV_OR_SICK_LEAVE');
   if (hasAny(text, ['hazardous work', 'unsafe work', 'imminent and serious risk', 'refused unsafe'])) flags.push('HAZARDOUS_WORK_REFUSAL');
