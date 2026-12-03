@@ -423,6 +423,10 @@ function mergeGovernanceFacts(existingFacts = {}, governance = {}) {
     }));
   }
 
+  merged.governance_degraded = governance.ok !== true;
+  merged.governance_status = governance.ok === true ? 'available' : 'fallback';
+  merged.governance_error = governance.ok === true ? null : (governance.log?.error || 'Governance extraction unavailable');
+
   merged.llm_governance = {
     source: governance.source,
     ok: governance.ok,
