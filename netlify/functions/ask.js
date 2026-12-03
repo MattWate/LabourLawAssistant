@@ -389,7 +389,15 @@ function clientOutcomeFor(facts = {}, scorecard = facts) {
     return deadlinePrefix + 'Thank you for your submission. This looks like something we can help guide you on, though it is not a matter that calls for a Without Prejudice letter at this stage. One of our consultants will be in touch with practical next steps.';
   }
 
-  return deadlinePrefix + 'Thank you for taking the time to share your information with us. Having carefully considered what you have told us, this is not something we are able to take further. Based on the details provided, it appears your employer followed a fair process and had a valid reason for their decision. We are sorry we cannot assist on this occasion and we wish you all the very best.';
+  if (track === 'CD' || employmentStatus.includes('resign')) {
+    return deadlinePrefix + 'Thank you for taking the time to share your information with us. Based on the information currently provided, the matter does not meet the threshold for a Without Prejudice letter on a constructive-dismissal basis. This is not a finding that every aspect of the employment relationship was fair or lawful. VRS can still consider whether another advisory, internal or statutory route is appropriate, and any applicable time limit should be protected.';
+  }
+
+  if (track.startsWith('UD-') || employmentStatus.includes('dismiss')) {
+    return deadlinePrefix + 'Thank you for taking the time to share your information with us. Based on the information currently provided, the matter does not meet the threshold for a Without Prejudice letter. This is a preliminary service decision rather than a definitive finding that the dismissal was fair in every respect. If material facts have not yet been captured, VRS can review them before the matter is closed.';
+  }
+
+  return deadlinePrefix + 'Thank you for taking the time to share your information with us. Based on the information currently provided, this matter does not meet the threshold for the automated VRS letter service. This is not a definitive legal finding. VRS can consider whether another advisory or referral route is appropriate.';
 }
 
 function dedupeStory(text = '') {
