@@ -20,6 +20,11 @@ const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 const openai = process.env.OPENAI_API_KEY ? new OpenAI({ apiKey: process.env.OPENAI_API_KEY }) : null;
 
+function serviceSupportReference() {
+  const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  return `VRS-SVC-${stamp}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+}
+
 function normaliseWhatsAppNumber(value = "") {
   let digits = String(value || "").replace(/\D/g, "");
   if (digits.startsWith("00")) digits = digits.slice(2);
@@ -723,7 +728,20 @@ exports.handler = async (event) => {
 
     return { statusCode: 400, body: JSON.stringify({ error: 'Invalid action provided' }) };
   } catch (error) {
-    console.error('Server Error:', error);
-    return { statusCode: 500, body: JSON.stringify({ error: error.message }) };
+    const supportReference = serviceSupportReference();
+    console.error('Server Error:', {
+      support_reference: supportReference,
+      message: error?.message || String(error),
+      stack: error?.stack || null
+    });
+    return {
+      statusCode: 503,
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+      body: JSON.stringify({
+        error: 'Justine is temporarily unable to complete this step. Please try again shortly or contact VRS and quote the support reference below.',
+        code: 'SERVICE_UNAVAILABLE',
+        support_reference: supportReference
+      })
+    };
   }
 };

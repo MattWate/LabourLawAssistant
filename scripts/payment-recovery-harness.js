@@ -36,7 +36,13 @@ Module._load=function(req,parent,isMain){
  if(req==='@supabase/supabase-js')return {createClient:()=>db};
  if(parent&&parent.filename.endsWith('/payfast_itn.js')&&req==='./lib/payfast')return {
  parseFormBody:x=>Object.fromEntries(new URLSearchParams(x)),
- verifyRawItnSignature:()=>true,validateWithPayfast:async()=>({ok:true,body:'VALID'})};
+ verifyRawItnSignature:()=>true,
+ validateWithPayfast:async()=>({ok:true,body:'VALID'}),
+ providerAuthenticationResult:checks=>({
+   ok:checks.signatureValid===true||checks.payfastValidationStatus==='valid',
+   mode:'signature_and_server_validated',
+   reason:null
+ })};
  if(parent&&parent.filename.endsWith('/payfast_itn.js')&&req==='./lib/whatsapp')return {
  sendWhatsAppText:async()=>{sent++},sendWhatsAppTemplate:async()=>{sent++}};
  return original.apply(this,arguments);

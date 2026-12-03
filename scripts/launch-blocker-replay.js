@@ -211,6 +211,17 @@ await check('CARD17-F24/P30','Public-service evaluation cannot use undefined UUI
   return 'invalid checkpoint IDs are ignored; OUT_OF_SCOPE/NOT_ASSESSED persisted as jurisdiction triage';
 });
 
+await check('P31','Backend failures never expose raw provider/database errors to clients',()=>{
+  const ask=read('netlify/functions/ask.js');
+  const web=read('index.html');
+  assert(ask.includes("code: 'SERVICE_UNAVAILABLE'"),'backend does not return a structured service-unavailable code');
+  assert(ask.includes('support_reference: supportReference'),'backend service error has no support reference');
+  assert(!ask.includes("body: JSON.stringify({ error: error.message })"),'raw backend exception is still returned to clients');
+  assert(web.includes('Justine is temporarily unable to complete your assessment'),'evaluation UI does not use safe outage wording');
+  assert(!web.includes('appendMessage("An error occurred: " + data.error'),'web intake still displays raw backend errors');
+  return 'raw provider/database errors stay in server logs; clients receive neutral message plus VRS support reference';
+});
+
 await check('P4-SIGNATURE','PayFast ITN signing matches PHP urlencode semantics',()=>{
   assert(encodePayfastValue("O'Neil ~ Test!") === 'O%27Neil+%7E+Test%21','PayFast encoding does not match PHP urlencode semantics');
   const passphrase='secret pass!';

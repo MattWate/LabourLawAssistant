@@ -932,7 +932,16 @@
             try {
                 const res = await fetch('/.netlify/functions/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: "classify", text: val }) });
                 const data = await res.json(); hideLoading();
-                if (data.error) { appendMessage("Backend Error: " + data.error, "bot"); console.error("Ask.js Error:", data.error); currentState = "START_FALLBACK"; renderState(); return; }
+                if (data.error) {
+                    const ref = data.support_reference ? ` Reference: ${data.support_reference}.` : "";
+                    appendMessage(data.code === "SERVICE_UNAVAILABLE"
+                        ? `Justine is temporarily unable to complete this step. Please try again shortly or contact VRS.${ref}`
+                        : "I could not classify that response safely. Please choose the closest option below.", "bot");
+                    console.error("Ask.js Error:", { code:data.code, support_reference:data.support_reference });
+                    currentState = "START_FALLBACK";
+                    renderState();
+                    return;
+                }
                 let aiCategory = data.category ? data.category.toLowerCase() : "ambiguous";
                 let finalCategory = "Ambiguous";
                 if (aiCategory.includes("dismiss") || aiCategory.includes("fire") || aiCategory.includes("retrench")) finalCategory = "Dismissed";
@@ -1066,7 +1075,13 @@
             await flushIntakeCheckpoint();
             const res = await fetch('/.netlify/functions/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: "evaluate", facts: collectedFacts }) });
             const data = await res.json(); hideLoading();
-            if (data.error) { appendMessage("An error occurred: " + data.error, "bot"); return; }
+            if (data.error) {
+                const ref = data.support_reference ? ` Reference: ${data.support_reference}.` : "";
+                appendMessage(data.code === "SERVICE_UNAVAILABLE"
+                    ? `Justine is temporarily unable to complete your assessment. Please try again shortly or contact VRS.${ref}`
+                    : "I could not complete the assessment safely. Please contact VRS for assistance.", "bot");
+                return;
+            }
             activeCaseId = data.caseId;
             intakeEvent("evaluation_completed", { meta: { case_id: data.caseId, case_reference: data.caseReference, has_merit: data.hasMerit } });
             appendMessage(data.clientOutcome || data.pitch, "bot");
@@ -1148,7 +1163,12 @@
         try {
             const res = await fetch('/.netlify/functions/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: "close", caseId: activeCaseId, wants_letter: wantsLetter, mandate_acceptance: wantsLetter ? collectedFacts.mandate_acceptance : null, payment_start_consent: wantsLetter ? collectedFacts.payment_start_consent : null }) });
             const data = await res.json(); hideLoading();
-            if (data.error) appendMessage("An error occurred: " + data.error, "bot"); else appendMessage(data.closing_message, "bot");
+            if (data.error) {
+                const ref = data.support_reference ? ` Reference: ${data.support_reference}.` : "";
+                appendMessage(data.code === "SERVICE_UNAVAILABLE"
+                    ? `Justine is temporarily unable to complete this step. Please try again shortly or contact VRS.${ref}`
+                    : "I could not complete this step safely. Please contact VRS for assistance.", "bot");
+            } else appendMessage(data.closing_message, "bot");
         } catch(e) { hideLoading(); appendMessage("An error occurred trying to close the case.", "bot"); console.error(e); }
     }
 
