@@ -6,6 +6,8 @@ const {buildLetterPolicy,validateLetterPolicy}=require('../netlify/functions/lib
 const {validateRevisionIntegrity,sha256}=require('../netlify/functions/lib/revisionIntegrity');
 const {extractExplicitClientCorrections}=require('../netlify/functions/lib/clientRevisionCorrections');
 const {normaliseGovernance,mergeGovernanceFacts}=require('../netlify/functions/lib/llmGovernance');
+const {validateLegalAuthorities,verifiedAuthoritySummary}=require('../netlify/functions/lib/legalAuthorityRegistry');
+const {mandatoryDraftingDefects}=require('../netlify/functions/lib/claudeDrafting');
 const {factsForDeterministicDecision}=require('../netlify/functions/lib/factProvenance');
 
 const ROOT=path.join(__dirname,'..');
@@ -187,6 +189,48 @@ await check('P32','QA-failed paid draft remains editable with audited VRS overri
   assert(release.includes('qa_override_reason')&&release.includes('wp_quality_gate_overridden_by'),'VRS QA override is not audited');
   assert(admin.includes('A QA override reason is required before approval.'),'admin UI does not require explicit QA override reason');
   return 'failed QA routes to editable VRS review; approval requires recorded override reason';
+});
+
+await check('L19/L13','Current dismissal authority matches the September 2025 Gazette',()=>{
+  const registry=verifiedAuthoritySummary();
+  assert(registry.dismissal_code_2025.title==='Code of Practice: Dismissal, 2025','wrong current dismissal Code title');
+  assert(registry.dismissal_code_2025.gazette==='53294','wrong dismissal Code Gazette');
+  const good=validateLegalAuthorities({
+    caseBrief:{track:'UD-MISCONDUCT'},
+    draft:{part_a_letter:{legal_claims:[{text:'The dismissal is challenged under LRA section 188(1), read with paragraphs 7-11 of the Code of Practice: Dismissal, 2025.'}]}}
+  });
+  assert(good.ok,good.defects.join(' | '));
+  const old=validateLegalAuthorities({
+    caseBrief:{track:'UD-MISCONDUCT'},
+    draft:{part_a_letter:{legal_claims:[{text:'The dismissal is governed by Schedule 8.'}]}}
+  });
+  assert(!old.ok,'repealed Schedule 8 passed legal authority validation');
+  return 'Gazette 53294 / Notice 3470 authority retained; Schedule 8 rejected';
+});
+
+await check('CARD07-L21','Below-threshold unpaid wage letter must identify BCEA s73A CCMA route',()=>{
+  const caseBrief={
+    track:'CD',
+    incident_description:'I resigned after two months of unpaid salary.',
+    original_client_narrative:'My employer did not pay me for two months and I resigned.',
+    structured_case_facts:{gross_monthly_salary:'R18 000'}
+  };
+  const missing={part_a_letter:{
+    opening_paragraphs:['The client records two months of unpaid salary.'],
+    legal_claims:[{title:'Unpaid remuneration',text:'The amount remains owing under the BCEA.'}],
+    settlement_intro:'',
+    settlement_terms:[],
+    conclusion_paragraphs:['We invite resolution within seven business days.']
+  }};
+  const bad=mandatoryDraftingDefects({draft:missing,caseBrief});
+  assert(bad.some(x=>/section 73A/i.test(x)),'missing s73A route was not caught');
+  const withRoute=JSON.parse(JSON.stringify(missing));
+  withRoute.part_a_letter.legal_claims[0].text='The unpaid amount may be referred to the CCMA under BCEA section 73A.';
+  const good=mandatoryDraftingDefects({draft:withRoute,caseBrief});
+  assert(!good.some(x=>/section 73A/i.test(x)),'valid s73A CCMA route still rejected');
+  const authority=validateLegalAuthorities({draft:withRoute,caseBrief});
+  assert(authority.ok,authority.defects.join(' | '));
+  return 'below-threshold unpaid wages require registry-backed BCEA s73A / CCMA route';
 });
 
 await check('F26','No-letter outcome is track-sensitive, not dismissal boilerplate',()=>{

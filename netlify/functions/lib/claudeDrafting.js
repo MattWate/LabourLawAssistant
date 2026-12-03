@@ -28,7 +28,7 @@ const STRUCTURED_DRAFT_FACT_FIELDS = [
   'selection_criteria_objective','retrenchment_alternatives','severance_pay','operational_reason_plausible',
   'role_refilled','intolerable_conduct','intolerable_duration','grievance_raised','protected_ground',
   'discrimination_status','discrimination_type','paid_suspension','advisory_topic','ancillary_topic',
-  'incident_date','hearing_date','charge_initiator','employer_name','employer_registered_name','addressee_name',
+  'incident_date','hearing_date','charge_initiator','gross_monthly_salary','employer_name','employer_registered_name','addressee_name',
   'addressee_position','employer_contact_details'
 ];
 
@@ -114,6 +114,7 @@ This server-side current-law block overrides any conflicting or outdated citatio
 - For incapacity due to ill health, injury or other incapacity, use paragraph 21 of the 2025 Code.
 - For operational-requirements dismissals, use paragraphs 22-24 of the 2025 Code alongside LRA section 189/189A where applicable.
 - Do NOT cite or describe the repealed Schedule 8 Code as current law.
+- For a claim that the employer failed to pay remuneration or another amount owing from employment, BCEA section 73A is the primary CCMA wage-claim route for an employee/worker earning at or below the applicable BCEA earnings threshold. The current threshold is R269,900.90 per annum from 1 May 2026. If the confirmed salary is at or below that threshold, identify the CCMA route under section 73A. If earnings are unknown, do not invent threshold eligibility; flag it for VRS confirmation. If earnings exceed the threshold, do not state that section 73A(1) CCMA jurisdiction applies.
 - BCEA section 37 determines the applicable notice period; BCEA section 38 is the mechanism permitting payment instead of working that notice period. Treat them as complementary, not alternatives. If seeking payment in lieu of notice, wording such as either "payment in lieu of the applicable notice period under section 38 of the BCEA, with the applicable notice period determined under section 37" OR "payment in lieu of the notice period to which the client is entitled under section 37, such payment to be made under section 38" is compliant. Do not use "and/or" between sections 37 and 38.
 - The Code of Practice: Dismissal, 2025 did NOT repeal or replace another instrument with the same 2025 title. If historical repeal context is relevant, the correct historical point is that the 2025 Code repealed the former Schedule 8 Code of Good Practice on Dismissal and the former operational-requirements code. Usually no historical repeal sentence is needed in the outward-facing letter.
 - For poor work performance, paragraphs 19-20 require appropriate evaluation/instruction/training/guidance/counselling, a reasonable opportunity to improve, awareness of the standard, a fair opportunity to meet it, and a reasonably achievable standard. They do NOT prescribe a formal written Performance Improvement Plan, fixed PIP duration or documented milestones. A missing PIP may be relevant evidence of an inadequate improvement process, but never state that the Code itself requires a formal PIP.
@@ -547,12 +548,45 @@ function enforceOutwardDraftRules(draft = {}, caseBrief = {}) {
   return output;
 }
 
+const BCEA_EARNINGS_THRESHOLD_2026 = 269900.90;
+
+function parseMonthlySalary(value) {
+  const raw = String(value || '').replace(/,/g, '').replace(/\s+/g, ' ');
+  const match = raw.match(/(?:R\s*)?([0-9]+(?:\.[0-9]{1,2})?)/i);
+  if (!match) return null;
+  const amount = Number(match[1]);
+  return Number.isFinite(amount) && amount > 0 ? amount : null;
+}
+
+function unpaidWageRoute(caseBrief = {}) {
+  const source = JSON.stringify({
+    incident_description: caseBrief.incident_description,
+    original_client_narrative: caseBrief.original_client_narrative,
+    structured_case_facts: caseBrief.structured_case_facts
+  }).toLowerCase();
+  const unpaid = /unpaid (?:salary|wages|pay)|salary arrears|non-payment of (?:salary|wages|pay)|not paid|failure to pay/.test(source);
+  const monthly = parseMonthlySalary(caseBrief.structured_case_facts?.gross_monthly_salary);
+  const belowThreshold = monthly !== null && monthly * 12 <= BCEA_EARNINGS_THRESHOLD_2026;
+  return { unpaid, monthly, belowThreshold };
+}
+
 function mandatoryDraftingDefects({ draft = {}, caseBrief = {} }) {
   const structure = draft?.part_a_letter || draft || {};
   const legalClaims = Array.isArray(structure.legal_claims) ? structure.legal_claims : [];
   const settlementTerms = Array.isArray(structure.settlement_terms) ? structure.settlement_terms : [];
   const allText = JSON.stringify(structure).toLowerCase();
   const defects = [];
+  const wageRoute = unpaidWageRoute(caseBrief);
+  if (wageRoute.unpaid && wageRoute.belowThreshold) {
+    const outward = JSON.stringify(structure);
+    if (!/(?:BCEA|Basic Conditions of Employment Act)[^\n]{0,80}(?:section|s)\s*73A|(?:section|s)\s*73A[^\n]{0,80}(?:BCEA|Basic Conditions of Employment Act)/i.test(outward)) {
+      defects.push('For a confirmed unpaid-wage matter below the BCEA earnings threshold, identify the CCMA referral route under BCEA section 73A.');
+    }
+    if (/(?:BCEA|Basic Conditions of Employment Act)[^\n]{0,80}(?:section|s)\s*77A|(?:section|s)\s*77A[^\n]{0,80}(?:BCEA|Basic Conditions of Employment Act)/i.test(outward) &&
+        !/(?:section|s)\s*73A/i.test(outward)) {
+      defects.push('Do not present BCEA section 77A as the sole wage-recovery route for an employee below the earnings threshold; include the BCEA section 73A CCMA route.');
+    }
+  }
 
   if (allText.includes('schedule 8')) {
     defects.push('Remove the repealed Schedule 8 citation and use the current Code of Practice: Dismissal, 2025.');
@@ -833,5 +867,6 @@ module.exports = {
   buildCaseBrief,
   callClaudeForWpDraft,
   enforceOutwardDraftRules,
-  cleanOutwardText
+  cleanOutwardText,
+  mandatoryDraftingDefects
 };

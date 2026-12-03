@@ -7,7 +7,7 @@ const AUTHORITIES = Object.freeze({
   BCEA: {
     title: 'Basic Conditions of Employment Act 75 of 1997',
     source: 'https://www.gov.za/documents/basic-conditions-employment-act',
-    sections: new Set(['20','21','22','34','37','38','40','41','77','77A'])
+    sections: new Set(['20','21','22','34','37','38','40','41','73A','77','77A'])
   },
   EEA: {
     title: 'Employment Equity Act 55 of 1998',
@@ -41,7 +41,7 @@ function extractStatutoryCitations(text = '') {
 
   const actPatterns = [
     { key: 'LRA', re: /(?:LRA|Labour Relations Act)(?:\s+(?:section|s))?\s*([0-9]{1,3}(?:A)?(?:\([0-9a-z]+\))?(?:\([0-9a-z]+\))?)/gi },
-    { key: 'BCEA', re: /(?:BCEA|Basic Conditions of Employment Act)(?:\s+(?:section|s))?\s*([0-9]{1,3}(?:\([0-9a-z]+\))?(?:\([0-9a-z]+\))?)/gi },
+    { key: 'BCEA', re: /(?:BCEA|Basic Conditions of Employment Act)(?:\s+(?:section|s))?\s*([0-9]{1,3}(?:A)?(?:\([0-9a-z]+\))?(?:\([0-9a-z]+\))?)/gi },
     { key: 'EEA', re: /(?:EEA|Employment Equity Act)(?:\s+(?:section|s))?\s*([0-9]{1,3}(?:\([0-9a-z]+\))?(?:\([0-9a-z]+\))?)/gi }
   ];
 
@@ -52,7 +52,7 @@ function extractStatutoryCitations(text = '') {
 
   const reversePatterns = [
     { key: 'LRA', re: /(?:section|s)\s*([0-9]{1,3}(?:A)?(?:\([0-9a-z]+\))?(?:\([0-9a-z]+\))?)\s+of\s+the\s+(?:LRA|Labour Relations Act)/gi },
-    { key: 'BCEA', re: /(?:section|s)\s*([0-9]{1,3}(?:\([0-9a-z]+\))?(?:\([0-9a-z]+\))?)\s+of\s+the\s+(?:BCEA|Basic Conditions of Employment Act)/gi },
+    { key: 'BCEA', re: /(?:section|s)\s*([0-9]{1,3}(?:A)?(?:\([0-9a-z]+\))?(?:\([0-9a-z]+\))?)\s+of\s+the\s+(?:BCEA|Basic Conditions of Employment Act)/gi },
     { key: 'EEA', re: /(?:section|s)\s*([0-9]{1,3}(?:\([0-9a-z]+\))?(?:\([0-9a-z]+\))?)\s+of\s+the\s+(?:EEA|Employment Equity Act)/gi }
   ];
   for (const { key, re } of reversePatterns) {
