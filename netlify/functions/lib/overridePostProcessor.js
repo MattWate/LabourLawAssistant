@@ -126,7 +126,7 @@ function detectOverrideFlags(facts = {}, fullStory = '') {
   const unionCausation = hasAny(story, [
     'because of my union','because i am a union','because i was a shop steward',
     'for my union activity','for being a shop steward','due to union activity',
-    'retaliation for union','because of union membership','because of my shop steward duties',
+    'retaliation for union','because of union membership', 'because of union activity', 'because of trade union activity','because of my shop steward duties',
     'dismissed for union activity','dismissed because of union','targeted for union activity'
   ]);
   if (confirmedUnionGround || unionCausation) flags.push('UNION_ACTIVITY');
