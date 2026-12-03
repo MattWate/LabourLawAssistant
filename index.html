@@ -981,7 +981,7 @@
                     appendMessage(data.reason === "matches_employer_domain"
                         ? "Please use a personal email address that is not controlled by your employer."
                         : "Please enter a valid personal email address.", "bot");
-                    currentState = "CLIENT_EMAIL";
+                    currentState = currentState === "PUBLIC_SERVICE_CONTACT_EMAIL" ? "PUBLIC_SERVICE_CONTACT_EMAIL" : "CLIENT_EMAIL";
                     renderState();
                     return;
                 }
