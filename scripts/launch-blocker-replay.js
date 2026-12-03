@@ -69,6 +69,30 @@ await check('CARD03+','Explicit union retaliation still triggers protected activ
   return 'confirmed causal union activity remains HIGH';
 });
 
+await check('P1-GOVERNANCE','Failed Claude governance is visible and deterministic fallback remains safe',()=>{
+  const merged=mergeGovernanceFacts(
+    {initial_query:'I admitted assault after a fair hearing. My shop steward represented me.'},
+    {
+      source:'fallback',
+      ok:false,
+      primary_track:null,
+      secondary_track:null,
+      advisory_topic:null,
+      override_flags:[],
+      hydrated_facts:{},
+      confidence:0,
+      confidence_per_field:{},
+      log:{status:'failed_or_not_configured',error:'truncated JSON'}
+    }
+  );
+  assert(merged.governance_degraded===true,'failed governance was not marked degraded');
+  assert(merged.governance_status==='fallback','failed governance status is not explicit');
+  assert(/truncated JSON/i.test(merged.governance_error),'governance failure reason was not retained for VRS');
+  const admin=read('admin-workstation.html');
+  assert(admin.includes('Governance degraded'),'workstation does not surface degraded governance');
+  return 'failed governance is marked fallback/degraded and shown to VRS rather than silently hidden';
+});
+
 await check('GOVERNANCE','Claude override flags remain candidates, not decision facts',()=>{
   const governance=normaliseGovernance({
     primary_track:'UD-MISCONDUCT',
