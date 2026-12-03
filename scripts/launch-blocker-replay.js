@@ -9,6 +9,8 @@ const {normaliseGovernance,mergeGovernanceFacts}=require('../netlify/functions/l
 const {validateLegalAuthorities,verifiedAuthoritySummary}=require('../netlify/functions/lib/legalAuthorityRegistry');
 const {mandatoryDraftingDefects}=require('../netlify/functions/lib/claudeDrafting');
 const {publicServiceRoute,publicServiceClientMessage}=require('../netlify/functions/lib/publicServiceRouting');
+const {encodePayfastValue,buildRawItnSignatureString,verifyRawItnSignature,providerAuthenticationResult}=require('../netlify/functions/lib/payfast');
+const crypto=require('crypto');
 const {factsForDeterministicDecision}=require('../netlify/functions/lib/factProvenance');
 
 const ROOT=path.join(__dirname,'..');
@@ -207,6 +209,31 @@ await check('CARD17-F24/P30','Public-service evaluation cannot use undefined UUI
   assert(ask.includes("scorecard.serviceability_status === 'OUT_OF_SCOPE' ? 'jurisdiction_triage' : 'new'"),'out-of-scope cases do not persist jurisdiction_triage state');
   assert(ask.includes("scorecard.merit_band = 'NOT_ASSESSED'"),'public-service route still stores legal merit result');
   return 'invalid checkpoint IDs are ignored; OUT_OF_SCOPE/NOT_ASSESSED persisted as jurisdiction triage';
+});
+
+await check('P4-SIGNATURE','PayFast ITN signing matches PHP urlencode semantics',()=>{
+  assert(encodePayfastValue("O'Neil ~ Test!") === 'O%27Neil+%7E+Test%21','PayFast encoding does not match PHP urlencode semantics');
+  const passphrase='secret pass!';
+  const raw='m_payment_id=JUSTINE-123&amount_gross=10.00&name_first=O%27Neil&item_name=VRS+WP+Letter&signature=placeholder';
+  const signatureString=buildRawItnSignatureString(raw,passphrase);
+  const expected=crypto.createHash('md5').update(signatureString).digest('hex');
+  const signed=raw.replace('signature=placeholder','signature='+expected);
+  assert(verifyRawItnSignature(signed,passphrase),'locally generated PayFast ITN signature did not verify');
+  return 'PHP-compatible urlencode and raw-order ITN signature round-trip pass';
+});
+
+await check('P4-AUTH','PayFast callback cannot unlock without provider authentication',()=>{
+  const none=providerAuthenticationResult({signatureValid:false,payfastValidationStatus:'invalid',merchantValid:true});
+  const unavailable=providerAuthenticationResult({signatureValid:false,payfastValidationStatus:'error',merchantValid:true});
+  const server=providerAuthenticationResult({signatureValid:false,payfastValidationStatus:'valid',merchantValid:true});
+  const signature=providerAuthenticationResult({signatureValid:true,payfastValidationStatus:'error',merchantValid:true});
+  assert(!none.ok && none.reason==='provider_authentication_failed','invalid signature/server result did not fail closed');
+  assert(!unavailable.ok && unavailable.reason==='provider_authentication_unavailable','provider outage did not hold payment');
+  assert(server.ok && server.mode==='server_validated_signature_local_mismatch','valid PayFast server confirmation not accepted as provider authentication');
+  assert(signature.ok && signature.mode==='signature_validated','valid local signature not accepted');
+  const itn=read('netlify/functions/payfast_itn.js');
+  assert(itn.includes('providerAuthenticationResult(checks)'),'ITN handler does not enforce shared provider-authentication rule');
+  return 'merchant/payment identifiers alone cannot unlock; signature or PayFast server validation is required';
 });
 
 await check('P32','QA-failed paid draft remains editable with audited VRS override',()=>{

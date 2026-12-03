@@ -1,5 +1,5 @@
 const { createClient } = require('@supabase/supabase-js');
-const { parseFormBody, verifyRawItnSignature, validateWithPayfast } = require('./lib/payfast');
+const { parseFormBody, verifyRawItnSignature, validateWithPayfast, providerAuthenticationResult } = require('./lib/payfast');
 const { sendWhatsAppText, sendWhatsAppTemplate } = require('./lib/whatsapp');
 
 const supabaseUrl = process.env.SUPABASE_URL;
@@ -136,15 +136,20 @@ async function unlockCaseIfPaid(existingPayment, recordedPayment, data, checks) 
   if (!amountValid) return { unlocked: false, reason: 'amount_mismatch' };
   if (!caseValid) return { unlocked: false, reason: 'case_mismatch' };
 
-  // Signature, merchant-id and PayFast server-validation results are retained as
-  // diagnostics, but are not allowed to strand a payment that matches a payment
-  // identifier we created, the expected amount and the expected case. This avoids
-  // false negatives caused by PayFast validation/signature reconstruction while
-  // still refusing unknown IDs, wrong amounts and cross-case callbacks.
-  const advisoryChecksPassed = checks.signatureValid === true ||
-    checks.merchantValid === true ||
-    checks.payfastValidationStatus === 'valid';
-  const verificationMode = advisoryChecksPassed ? 'issued_payment_plus_provider_signal' : 'issued_payment_match';
+  // A payment identifier/amount/case match proves that the callback refers to a
+  // payment we issued, but it does not prove the callback itself came from PayFast.
+  // Require a provider-authenticity signal before unlocking: either our local
+  // signature check or PayFast's server-side validation endpoint. Merchant ID alone
+  // is not sufficient because it is not a secret.
+  const providerAuth = providerAuthenticationResult(checks);
+  if (!providerAuth.ok) {
+    return {
+      unlocked: false,
+      reason: providerAuth.reason,
+      verificationMode: providerAuth.mode
+    };
+  }
+  const verificationMode = providerAuth.mode;
 
   const { data: caseData, error } = await supabase
     .from('cases')
@@ -170,6 +175,9 @@ async function unlockCaseIfPaid(existingPayment, recordedPayment, data, checks) 
     payfast_m_payment_id: existingPayment.m_payment_id,
     payfast_verification_mode: verificationMode,
     payfast_signature_valid: checks.signatureValid === true,
+    payfast_signature_status: checks.signatureValid === true
+      ? 'valid'
+      : (checks.payfastValidationStatus === 'valid' ? 'local_mismatch_server_valid' : 'invalid'),
     payfast_merchant_valid: checks.merchantValid === true,
     payfast_server_validation_status: checks.payfastValidationStatus,
     payfast_amount_match: amountValid,

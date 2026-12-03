@@ -25,6 +25,7 @@ assert(create.includes("notify_url: process.env.PAYFAST_NOTIFY_URL || `${site}/.
 assert(itn.includes("status: 'paid_ready_for_drafting'"),'ITN must unlock paid case for drafting');
 assert(itn.includes("wp_generation_unlocked: true"),'ITN must unlock letter generation');
 assert(itn.includes("amount_mismatch") && itn.includes("case_mismatch"),'ITN safety checks missing');
+assert(itn.includes("providerAuthenticationResult(checks)"),'ITN must require PayFast provider authentication before unlock');
 assert(approve.includes("create_payfast_payment"),'Approval must still call payment creation');
 assert(approve.includes("sendPaymentRequest"),'Approval must still issue payment request');
 assert(release.includes("sendClientReviewInvitation"),'Client review email flow missing');

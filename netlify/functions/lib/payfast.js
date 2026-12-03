@@ -28,7 +28,12 @@ function getPayfastValidateUrl() {
 }
 
 function encodePayfastValue(value) {
-  return encodeURIComponent(String(value).trim()).replace(/%20/g, '+');
+  // Match PHP urlencode(), which PayFast's reference SDK uses for payment
+  // signatures: spaces become "+", and RFC3986 characters that
+  // encodeURIComponent leaves unescaped are percent-encoded.
+  return encodeURIComponent(String(value).trim())
+    .replace(/[!'()*~]/g, ch => '%' + ch.charCodeAt(0).toString(16).toUpperCase())
+    .replace(/%20/g, '+');
 }
 
 function orderedKeys(data = {}) {
@@ -83,6 +88,31 @@ function verifyRawItnSignature(rawBody = '', passphrase = process.env.PAYFAST_PA
   return String(received).toLowerCase() === expected.toLowerCase();
 }
 
+function providerAuthenticationResult(checks = {}) {
+  const signatureValid = checks.signatureValid === true;
+  const serverValid = checks.payfastValidationStatus === 'valid';
+
+  if (!signatureValid && !serverValid) {
+    return {
+      ok: false,
+      mode: 'held_for_provider_authentication',
+      reason: checks.payfastValidationStatus === 'error'
+        ? 'provider_authentication_unavailable'
+        : 'provider_authentication_failed'
+    };
+  }
+
+  return {
+    ok: true,
+    mode: signatureValid && serverValid
+      ? 'signature_and_server_validated'
+      : signatureValid
+        ? 'signature_validated'
+        : 'server_validated_signature_local_mismatch',
+    reason: null
+  };
+}
+
 function parseFormBody(body = '') {
   const params = new URLSearchParams(body || '');
   const parsed = {};
@@ -133,10 +163,12 @@ async function validateWithPayfast(rawBody = '') {
 module.exports = {
   getPayfastBaseUrl,
   getPayfastValidateUrl,
+  encodePayfastValue,
   generateSignature,
   verifySignature,
   verifyRawItnSignature,
   buildRawItnSignatureString,
+  providerAuthenticationResult,
   parseFormBody,
   amountToPayfast,
   generatePaymentId,
