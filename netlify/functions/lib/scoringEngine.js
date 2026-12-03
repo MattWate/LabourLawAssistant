@@ -79,6 +79,11 @@ function hardDisqualifier(facts = {}, track) {
   return null;
 }
 
+function factIsClientConfirmed(facts = {}, field) {
+  const meta = facts._fact_metadata?.[field] || {};
+  return meta.confirmed === true || ['client_confirmed', 'client_explicit_extraction', 'client_answer', 'admin_confirmed'].includes(String(meta.source || '').toLowerCase());
+}
+
 function meritBonus(facts = {}) {
   const story = `${facts.initial_query || ''} ${facts.incident_description || ''}`;
   const protectedGround = clean(facts.protected_ground);
@@ -89,7 +94,8 @@ function meritBonus(facts = {}) {
   // reserved for a directly captured protected ground or narrative linking the
   // adverse action to union membership/activity. This prevents ordinary hearing
   // representation by a shop steward from becoming an s187 trigger.
-  const explicitUnionGround = hasAny(protectedGround, ['union activity', 'trade union', 'union membership', 'shop steward duties']);
+  const explicitUnionGround = factIsClientConfirmed(facts, 'protected_ground') &&
+    hasAny(protectedGround, ['union activity', 'trade union', 'union membership', 'shop steward duties']);
   const unionCausationInStory = hasAny(story, [
     'because of my union', 'because i am a union', 'because i was a shop steward',
     'for my union activity', 'for being a shop steward', 'due to union activity',
@@ -121,12 +127,26 @@ function scoreMisconduct(facts, breakdown, story) {
   const admission = clean(facts.conduct_admission || facts.admission || facts.admit_dispute);
   const category = clean(facts.misconduct_category || facts.dismissal_reason_type || facts.reason_type);
   const gross = hasAny(`${category} ${story}`, ['theft', 'fraud', 'assault', 'dishonest', 'dishonesty', 'gross misconduct']);
-  if (admission.includes('partial')) { substantive += 1; substantiveCap = 5; add(breakdown, 'substantive', 1, 'Partial admission leaves limited proportionality room', '2025 Code of Practice: Dismissal paras 7-9'); add(breakdown, 'substantive', -1, 'Partial admission caps substantive merit at 5/10', '2025 Code of Practice: Dismissal paras 7-9'); }
-  else if (admission.includes('admit') && gross) { substantiveCap = 3; add(breakdown, 'substantive', -2, 'Gross misconduct appears admitted', '2025 Code of Practice: Dismissal paras 7-9'); }
-  else if (admission.includes('admit')) { substantiveCap = 5; add(breakdown, 'substantive', -1, 'Misconduct appears admitted, so substantive merit is capped at 5/10', '2025 Code of Practice: Dismissal paras 7-9'); }
+  if (admission.includes('partial')) {
+    substantive -= 0.5;
+    add(breakdown, 'substantive', -0.5, 'Partial admission is adverse evidence but proportionality still depends on the seriousness and surrounding circumstances', '2025 Code of Practice: Dismissal paras 7-9');
+  }
+  else if (admission.includes('admit') && gross) {
+    substantiveCap = 3;
+    substantive -= 2;
+    add(breakdown, 'substantive', -2, 'Gross misconduct appears admitted', '2025 Code of Practice: Dismissal paras 7-9');
+  }
+  else if (admission.includes('admit')) {
+    substantive -= 1;
+    add(breakdown, 'substantive', -1, 'The misconduct appears admitted, but proportionality remains relevant for a non-gross offence', '2025 Code of Practice: Dismissal paras 7-9');
+  }
   else if (admission.includes('dispute')) { substantive += 2; add(breakdown, 'substantive', 2, 'The alleged misconduct is disputed', 'LRA s188'); }
   const warnings = clean(facts.prior_warnings || facts.warnings);
   if (warnings.includes('none') && !gross) { substantive += 2; add(breakdown, 'substantive', 2, 'No prior warning for a non-gross offence', '2025 Code of Practice: Dismissal paras 7-9'); }
+  if (!gross && hasAny(story, ['taxi strike', 'transport strike', 'public transport disruption', 'transport disruption'])) {
+    substantive += 2;
+    add(breakdown, 'substantive', 2, 'External transport disruption may materially affect proportionality for minor attendance misconduct', '2025 Code of Practice: Dismissal paras 7-9');
+  }
   if (warnings.includes('final warning')) { substantive -= 2; add(breakdown, 'substantive', -2, 'A live final warning materially weakens proportionality arguments', '2025 Code of Practice: Dismissal paras 7-9'); }
   else if (warnings.includes('multiple')) { substantive -= 1; add(breakdown, 'substantive', -1, 'Multiple prior warnings weaken proportionality', '2025 Code of Practice: Dismissal paras 7-9'); }
   substantive += tenurePoint(facts, breakdown);
@@ -191,13 +211,17 @@ function scoreConstructiveDismissal(facts, breakdown, story) {
   else if (grievance === 'no') { procedural -= 2; add(breakdown, 'procedural', -2, 'No grievance attempt is recorded yet', 'LRA s186(1)(e)'); }
   if (hasAny(noReason, ['futile', 'perpetrator'])) { procedural += 3; add(breakdown, 'procedural', 3, 'Absence of grievance may be excused by futility or employer involvement', 'LRA s186(1)(e)'); }
   else if (noReason.includes('retaliation')) { procedural += 1; add(breakdown, 'procedural', 1, 'Fear of retaliation may partly explain no grievance', 'LRA s186(1)(e)'); }
-  if (response.includes('no action')) { substantive += 2; add(breakdown, 'substantive', 2, 'Employer took no action to address concerns', 'LRA s186(1)(e)'); }
-  else if (response.includes('partial')) { substantive += 1; add(breakdown, 'substantive', 1, 'Employer response was only partial', 'LRA s186(1)(e)'); }
-  else if (response.includes('full')) { substantive -= 2; add(breakdown, 'substantive', -2, 'Full resolution weakens the constructive dismissal claim', 'LRA s186(1)(e)'); }
+  const grievanceRaised = grievance.includes('writing') || grievance.includes('verbally') || grievance === 'yes';
+  if (grievanceRaised && response.includes('no action')) { substantive += 2; add(breakdown, 'substantive', 2, 'Employer took no action after the employee raised the concerns', 'LRA s186(1)(e)'); }
+  else if (grievanceRaised && response.includes('partial')) { substantive += 1; add(breakdown, 'substantive', 1, 'Employer response to the raised concerns was only partial', 'LRA s186(1)(e)'); }
+  else if (grievanceRaised && response.includes('full')) { substantive -= 2; add(breakdown, 'substantive', -2, 'Full resolution after the concerns were raised weakens the constructive dismissal claim', 'LRA s186(1)(e)'); }
   if (wait.includes('<2') && !hasAny(noReason, ['futile', 'perpetrator'])) { procedural -= 1; add(breakdown, 'procedural', -1, 'Resignation may have followed too quickly after grievance', 'LRA s186(1)(e)'); }
   if (wait.includes('1-3')) { procedural += 1; add(breakdown, 'procedural', 1, 'Employee gave employer time to remedy', 'LRA s186(1)(e)'); }
   if (wait.includes('3+')) { procedural += 2; add(breakdown, 'procedural', 2, 'Employee allowed significant time for remedy before resigning', 'LRA s186(1)(e)'); }
-  if (colleagues === 'yes') { substantive += 1; add(breakdown, 'substantive', 1, 'Colleague corroboration may support the intolerability claim', 'LRA s186(1)(e)'); }
+  if (colleagues === 'yes' && (factIsClientConfirmed(facts, 'colleagues_witnessed') || hasAny(story, ['witnessed', 'saw it happen', 'heard it happen', 'can confirm what happened']))) {
+    substantive += 1;
+    add(breakdown, 'substantive', 1, 'Confirmed colleague corroboration may support the intolerability claim', 'LRA s186(1)(e)');
+  }
   if (hasAny(story, ['assault', 'threat', 'slur'])) { substantive += 1; add(breakdown, 'substantive', 1, 'Narrative includes severity markers', 'LRA s186(1)(e)'); }
   return { substantive, procedural };
 }

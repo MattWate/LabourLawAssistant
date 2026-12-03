@@ -162,6 +162,7 @@ exports.handler = async (event) => {
     const facts = caseData.case_facts || {};
     const now = new Date().toISOString();
     const draft = String(request.draft_letter ?? caseData.draft_letter ?? '').trim();
+    const qaOverrideReason = String(request.qa_override_reason || '').trim();
 
     if (action === 'save') {
       if (!draft) return json(400, { error: 'The draft letter is empty' });
@@ -186,7 +187,13 @@ exports.handler = async (event) => {
         final_release_previewed_by: null,
         final_release_preview_hash: null,
         final_release_preview_pdf_sha256: null,
-        final_release_preview_filename: null
+        final_release_preview_filename: null,
+        ...(facts.wp_quality_gate_failed === true ? {
+          wp_quality_gate_overridden: true,
+          wp_quality_gate_override_reason: qaOverrideReason,
+          wp_quality_gate_overridden_at: now,
+          wp_quality_gate_overridden_by: user.email || user.id
+        } : {})
       };
       const { error } = await supabase.from('cases').update({
         draft_letter: draft,
@@ -202,6 +209,9 @@ exports.handler = async (event) => {
     if (action === 'approve') {
       if (!draft) return json(400, { error: 'The draft letter is empty' });
       if (caseData.payment_status !== 'paid') return json(403, { error: 'The letter cannot be approved until payment is confirmed' });
+      if (facts.wp_quality_gate_failed === true && qaOverrideReason.length < 5) {
+        return json(409, { error: 'This draft failed automated QA. VRS must review/edit it and record an override reason before client approval.' });
+      }
 
       const reviewEmail = clientEmail(caseData, facts);
       if (!reviewEmail) return json(400, { error: 'A valid personal client email address is required before the letter can be sent for client approval' });
@@ -227,7 +237,13 @@ exports.handler = async (event) => {
         final_release_previewed_by: null,
         final_release_preview_hash: null,
         final_release_preview_pdf_sha256: null,
-        final_release_preview_filename: null
+        final_release_preview_filename: null,
+        ...(facts.wp_quality_gate_failed === true ? {
+          wp_quality_gate_overridden: true,
+          wp_quality_gate_override_reason: qaOverrideReason,
+          wp_quality_gate_overridden_at: now,
+          wp_quality_gate_overridden_by: user.email || user.id
+        } : {})
       };
       const generated = await generateApprovedDocument({ caseData, facts: baseFacts, draft, user, approvedAt: now });
       const approvedFacts = {

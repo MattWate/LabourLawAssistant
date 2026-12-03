@@ -167,11 +167,20 @@ exports.handler = async (event) => {
 
     if (Number(partB.drafting_quality_score || 0) < Number(partB.quality_floor || 7.5)) {
       const failedAt = new Date().toISOString();
+      const reasons = [
+        ...(Array.isArray(partB.what_needs_work) ? partB.what_needs_work : []),
+        ...(Array.isArray(partB.recommended_amendments) ? partB.recommended_amendments : [])
+      ].filter(Boolean).slice(0, 6);
       const failedFacts = {
         ...latestFacts,
         wp_letter_status: 'QUALITY_REVIEW_FAILED',
+        wp_quality_gate_failed: true,
+        wp_quality_gate_failed_at: failedAt,
+        wp_quality_gate_score: Number(partB.drafting_quality_score || 0),
+        wp_quality_gate_floor: Number(partB.quality_floor || 7.5),
+        wp_quality_gate_reasons: reasons,
         wp_generation_completed_at: failedAt,
-        wp_generation_error: `Drafting quality remained below the VRS floor after supervised redraft (${partB.drafting_quality_score || 0}/10)`,
+        wp_generation_error: `Drafting QA requires VRS review (${partB.drafting_quality_score || 0}/10)`,
         wp_client_side: clientSide,
         wp_sender_variant: senderVariant,
         wp_skill_version: skillSet.version,
@@ -182,19 +191,31 @@ exports.handler = async (event) => {
         wp_failed_draft_preview: partA,
         llm_call_logs: [...existingLogs, log]
       };
-      await supabase.from('cases').update({
-        status: 'paid_ready_for_drafting',
-        letter_status: 'generation_failed',
+      const { error: failedUpdateError } = await supabase.from('cases').update({
+        draft_letter: partA,
+        status: 'draft_ready_for_review',
+        letter_status: 'pending_review',
         case_facts: failedFacts,
         updated_at: failedAt
       }).eq('id', caseId);
+      if (failedUpdateError) throw new Error(`QA-failed draft could not be saved for VRS review: ${failedUpdateError.message}`);
 
-      const reasons = [
-        ...(Array.isArray(partB.what_needs_work) ? partB.what_needs_work : []),
-        ...(Array.isArray(partB.recommended_amendments) ? partB.recommended_amendments : [])
-      ].filter(Boolean).slice(0, 4);
-      const detail = reasons.length ? `: ${reasons.join(' | ')}` : '';
-      throw new Error(`Drafting quality remained below the VRS floor after supervised redraft (${partB.drafting_quality_score || 0}/10)${detail}`);
+      console.log('Background letter generation completed with VRS QA review required', {
+        caseId,
+        score: partB.drafting_quality_score || 0,
+        floor: partB.quality_floor || 7.5
+      });
+      return {
+        statusCode: 200,
+        body: JSON.stringify({
+          success: true,
+          caseId,
+          quality_gate_failed: true,
+          requires_vrs_override: true,
+          quality_score: Number(partB.drafting_quality_score || 0),
+          reasons
+        })
+      };
     }
     const completedAt = new Date().toISOString();
     const updatedFacts = {

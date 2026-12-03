@@ -6,6 +6,7 @@ const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_KEY;
 const INTERNAL_SIGNING_KEY = process.env.LETTER_GENERATION_INTERNAL_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY;
 const supabase = SUPABASE_URL && SUPABASE_KEY ? createClient(SUPABASE_URL, SUPABASE_KEY) : null;
+const { extractExplicitClientCorrections } = require('./lib/clientRevisionCorrections');
 
 function json(statusCode, body) {
   return {
@@ -212,8 +213,10 @@ exports.handler = async (event) => {
       if (changes.length > 4000) return json(400, { error: 'Please keep the requested changes under 4,000 characters.' });
 
       const revisionRound = Number(facts.client_revision_round || 0) + 1;
+      const explicitCorrections = extractExplicitClientCorrections(changes, facts);
       const updatedFacts = {
         ...facts,
+        ...explicitCorrections,
         client_review_completed_at: now,
         client_review_outcome: 'changes_requested',
         client_requested_changes: changes,

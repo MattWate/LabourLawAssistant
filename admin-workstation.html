@@ -697,7 +697,9 @@
         const changesRequested = c.letter_status === 'client_changes_requested';
         const generating = c.letter_status === 'generating';
 
-        let audit = '<p style="color:var(--muted);margin:12px 0 0">Review and edit the draft, save it, then approve it for client review.</p>';
+        let audit = f.wp_quality_gate_failed === true
+          ? '<div class="timeline" style="margin-top:12px"><div class="timeline-item"><strong>Automated QA requires VRS review</strong>' + esc(txt(f.wp_generation_error, 'Draft did not meet the automated QA floor.')) + '</div><div class="timeline-item"><strong>VRS action</strong>Edit the draft as required, then approve it with a recorded override reason. The normal client approval and final PDF preview gates still apply.</div></div>'
+          : '<p style="color:var(--muted);margin:12px 0 0">Review and edit the draft, save it, then approve it for client review.</p>';
         if (sent) {
           audit = '<div class="timeline" style="margin-top:12px"><div class="timeline-item"><strong>Released</strong>' + esc(date(f.letter_sent_at)) + '</div><div class="timeline-item"><strong>Recipient</strong>' + esc(txt(f.letter_sent_to)) + '</div><div class="timeline-item"><strong>Client approved</strong>' + esc(date(f.client_letter_approved_at)) + '</div><div class="timeline-item"><strong>Resend ID</strong>' + esc(txt(f.resend_message_id)) + '</div></div>';
         } else if (awaitingClient) {
@@ -1048,12 +1050,22 @@
       const editor = $('letter-editor');
       const draft = editor ? editor.value.trim() : '';
       if (!draft) return toast('The letter is empty.');
+      const currentCase = casesData.find(row => row.id === id);
+      const currentFacts = currentCase?.case_facts || {};
+      let qaOverrideReason = '';
+      if (action === 'approve' && currentFacts.wp_quality_gate_failed === true) {
+        qaOverrideReason = window.prompt(
+          'This draft failed automated QA. Review/edit the draft, then record why VRS is overriding the automated gate:',
+          currentFacts.wp_quality_gate_override_reason || ''
+        ) || '';
+        if (qaOverrideReason.trim().length < 5) return toast('A QA override reason is required before approval.');
+      }
       if (action === 'approve' && !confirm('Approve this exact version and send the client a private 12-hour review link?')) return;
       if (action === 'send' && !confirm('Release and email the client-approved PDF to the employer now? This action cannot be undone.')) return;
 
       setLetterActionBusy(id, true, action);
       try {
-        const res = await authFetch('/.netlify/functions/manage_letter_release', { method:'POST', headers:headers(), body:JSON.stringify({ caseId:id, action, draft_letter:draft }) });
+        const res = await authFetch('/.netlify/functions/manage_letter_release', { method:'POST', headers:headers(), body:JSON.stringify({ caseId:id, action, draft_letter:draft, qa_override_reason:qaOverrideReason.trim() }) });
         let result={}; try { result=await res.json(); } catch(e) {}
         if (!res.ok) throw new Error(result.error || 'Letter action failed.');
         if (action === 'save') toast('Revised draft saved. This version now requires approval before release.');

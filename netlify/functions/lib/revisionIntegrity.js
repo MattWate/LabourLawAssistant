@@ -35,6 +35,31 @@ function jaccard(a = '', b = '') {
   return intersection / (aa.size + bb.size - intersection);
 }
 
+function normalisedLines(text = '') {
+  return String(text || '')
+    .split(/\n+/)
+    .map(line => line.toLowerCase().replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+}
+
+function lineChangeRatio(source = '', revised = '') {
+  const a = normalisedLines(source);
+  const b = normalisedLines(revised);
+  if (!a.length || !b.length) return 1;
+
+  const dp = Array.from({ length: a.length + 1 }, () => Array(b.length + 1).fill(0));
+  for (let i = 1; i <= a.length; i += 1) {
+    for (let j = 1; j <= b.length; j += 1) {
+      dp[i][j] = a[i - 1] === b[j - 1]
+        ? dp[i - 1][j - 1] + 1
+        : Math.max(dp[i - 1][j], dp[i][j - 1]);
+    }
+  }
+  const unchanged = dp[a.length][b.length];
+  const baseline = Math.max(a.length, b.length);
+  return baseline ? 1 - (unchanged / baseline) : 0;
+}
+
 function extractDates(text = '') {
   const patterns = [
     /\b\d{4}-\d{2}-\d{2}\b/g,
@@ -68,7 +93,8 @@ function validateRevisionIntegrity({ caseBrief = {}, draft = {} } = {}) {
   if (!revised.trim()) defects.push('Revision integrity failure: the revised draft is empty.');
 
   const similarity = source && revised ? jaccard(source, revised) : 0;
-  if (source && revised && !isBroadRewriteRequest(request) && similarity < 0.28) {
+  const changedLineRatio = source && revised ? lineChangeRatio(source, revised) : 1;
+  if (source && revised && !isBroadRewriteRequest(request) && (similarity < 0.28 || changedLineRatio > 0.30)) {
     defects.push('Targeted revision changed too much unaffected content. Preserve the prior draft except where the client request or mandatory legal/quality corrections require a change.');
   }
 
@@ -93,6 +119,7 @@ function validateRevisionIntegrity({ caseBrief = {}, draft = {} } = {}) {
       revision_round: round,
       source_hash: source ? sha256(source) : null,
       similarity: Number(similarity.toFixed(3)),
+      changed_line_ratio: Number(changedLineRatio.toFixed(3)),
       broad_rewrite_requested: isBroadRewriteRequest(request)
     }
   };

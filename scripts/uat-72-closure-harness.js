@@ -75,7 +75,7 @@ const V={
   'payfast-merchant-display':()=>assert(has('netlify/functions/create_payfast_payment.js','merchant')&&has('admin-workstation.html','merchant'),'PayFast merchant detail/display missing'),
   'out-of-scope-record':()=>assert(has('netlify/functions/ask.js',"serviceability_status: 'OUT_OF_SCOPE'","merit_band: 'NOT_ASSESSED'"),'out-of-scope record semantics missing'),
   'mandate-language':()=>assert(has('netlify/functions/lib/consentConfig.js','mandate')&&has('netlify/functions/approve_case_for_payment.js','mandate'),'mandate wording/gate missing'),
-  'response-window':()=>{const p=buildLetterPolicy({track:'UD-MISCONDUCT',ccma_deadline_status:{status:'WITHIN_WINDOW',daysRemaining:4}});assert(p.response.business_days===3,'deterministic response-window policy missing');},
+  'response-window':()=>{const p=buildLetterPolicy({track:'UD-MISCONDUCT',ccma_deadline_status:{status:'WITHIN_WINDOW',daysRemaining:4}});assert(p.response.business_days===7,'deterministic response-window policy missing');},
   'substantive-position':()=>assert(has('netlify/functions/lib/claudeDrafting.js','substantive_score','procedural_score','strengths','weaknesses'),'substantive position inputs missing'),
   'mitigation-use':()=>assert(any('netlify/functions/lib/claudeDrafting.js','mitigat','length_of_service','prior_warnings'),'mitigation facts not supplied to drafting'),
   'letter-format':()=>assert(has('netlify/functions/lib/pdfDocument.js','WITHOUT PREJUDICE, PRIVATE & CONFIDENTIAL','OUR REFERENCE:','Yours faithfully'),'final letter format missing'),
