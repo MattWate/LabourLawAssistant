@@ -88,6 +88,31 @@ function verifyRawItnSignature(rawBody = '', passphrase = process.env.PAYFAST_PA
   return String(received).toLowerCase() === expected.toLowerCase();
 }
 
+function providerAuthenticationResult(checks = {}) {
+  const signatureValid = checks.signatureValid === true;
+  const serverValid = checks.payfastValidationStatus === 'valid';
+
+  if (!signatureValid && !serverValid) {
+    return {
+      ok: false,
+      mode: 'held_for_provider_authentication',
+      reason: checks.payfastValidationStatus === 'error'
+        ? 'provider_authentication_unavailable'
+        : 'provider_authentication_failed'
+    };
+  }
+
+  return {
+    ok: true,
+    mode: signatureValid && serverValid
+      ? 'signature_and_server_validated'
+      : signatureValid
+        ? 'signature_validated'
+        : 'server_validated_signature_local_mismatch',
+    reason: null
+  };
+}
+
 function parseFormBody(body = '') {
   const params = new URLSearchParams(body || '');
   const parsed = {};
@@ -143,6 +168,7 @@ module.exports = {
   verifySignature,
   verifyRawItnSignature,
   buildRawItnSignatureString,
+  providerAuthenticationResult,
   parseFormBody,
   amountToPayfast,
   generatePaymentId,
