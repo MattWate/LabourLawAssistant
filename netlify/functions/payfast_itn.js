@@ -1,5 +1,5 @@
 const { createClient } = require('@supabase/supabase-js');
-const { parseFormBody, verifyRawItnSignature, validateWithPayfast } = require('./lib/payfast');
+const { parseFormBody, verifyRawItnSignature, validateWithPayfast, providerAuthenticationResult } = require('./lib/payfast');
 const { sendWhatsAppText, sendWhatsAppTemplate } = require('./lib/whatsapp');
 
 const supabaseUrl = process.env.SUPABASE_URL;
@@ -141,22 +141,15 @@ async function unlockCaseIfPaid(existingPayment, recordedPayment, data, checks) 
   // Require a provider-authenticity signal before unlocking: either our local
   // signature check or PayFast's server-side validation endpoint. Merchant ID alone
   // is not sufficient because it is not a secret.
-  const providerAuthenticated = checks.signatureValid === true ||
-    checks.payfastValidationStatus === 'valid';
-  if (!providerAuthenticated) {
+  const providerAuth = providerAuthenticationResult(checks);
+  if (!providerAuth.ok) {
     return {
       unlocked: false,
-      reason: checks.payfastValidationStatus === 'error'
-        ? 'provider_authentication_unavailable'
-        : 'provider_authentication_failed',
-      verificationMode: 'held_for_provider_authentication'
+      reason: providerAuth.reason,
+      verificationMode: providerAuth.mode
     };
   }
-  const verificationMode = checks.signatureValid === true && checks.payfastValidationStatus === 'valid'
-    ? 'signature_and_server_validated'
-    : checks.signatureValid === true
-      ? 'signature_validated'
-      : 'server_validated_signature_local_mismatch';
+  const verificationMode = providerAuth.mode;
 
   const { data: caseData, error } = await supabase
     .from('cases')
