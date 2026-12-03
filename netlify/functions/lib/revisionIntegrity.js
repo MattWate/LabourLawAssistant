@@ -93,8 +93,10 @@ function validateRevisionIntegrity({ caseBrief = {}, draft = {} } = {}) {
   if (!revised.trim()) defects.push('Revision integrity failure: the revised draft is empty.');
 
   const similarity = source && revised ? jaccard(source, revised) : 0;
+  const sourceLineCount = normalisedLines(source).length;
   const changedLineRatio = source && revised ? lineChangeRatio(source, revised) : 1;
-  if (source && revised && !isBroadRewriteRequest(request) && (similarity < 0.28 || changedLineRatio > 0.30)) {
+  const broadParagraphDrift = sourceLineCount >= 10 && changedLineRatio > 0.30;
+  if (source && revised && !isBroadRewriteRequest(request) && (similarity < 0.28 || broadParagraphDrift)) {
     defects.push('Targeted revision changed too much unaffected content. Preserve the prior draft except where the client request or mandatory legal/quality corrections require a change.');
   }
 
@@ -120,6 +122,8 @@ function validateRevisionIntegrity({ caseBrief = {}, draft = {} } = {}) {
       source_hash: source ? sha256(source) : null,
       similarity: Number(similarity.toFixed(3)),
       changed_line_ratio: Number(changedLineRatio.toFixed(3)),
+      source_line_count: sourceLineCount,
+      broad_paragraph_drift: broadParagraphDrift,
       broad_rewrite_requested: isBroadRewriteRequest(request)
     }
   };
