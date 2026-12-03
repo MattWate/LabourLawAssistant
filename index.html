@@ -182,14 +182,85 @@
             saveAs: "south_african_employer"
         },
         JUR_PUBLIC_SERVICE: {
-            msg: "Do you work for a government department or state entity, for example the Department of Labour, Health, Public Works, SAPS or the SANDF?",
+            msg: "Do you work for a government department or the public service, for example Health, Education, Public Works, SAPS or the SANDF?",
             type: "buttons",
             options: [
-                { label: "Yes", next: "START", val: "yes" },
+                { label: "Yes", next: "PUBLIC_SERVICE_SECTOR", val: "yes" },
                 { label: "No", next: "START", val: "no" },
-                { label: "Unsure", next: "JUR_SOE", val: "unsure" }
+                { label: "Unsure / I work for a state-owned entity", next: "JUR_SOE", val: "unsure" }
             ],
             saveAs: "public_service_or_excluded_agency"
+        },
+        PUBLIC_SERVICE_SECTOR: {
+            msg: "Which public-service sector best describes your employer?",
+            type: "buttons",
+            options: [
+                { label: "General national or provincial government department", next: "PUBLIC_SERVICE_STATUS", val: "GENERAL_GOVERNMENT" },
+                { label: "Public education / school", next: "PUBLIC_SERVICE_STATUS", val: "PUBLIC_EDUCATION" },
+                { label: "Public health or social development", next: "PUBLIC_SERVICE_STATUS", val: "PUBLIC_HEALTH_SOCIAL" },
+                { label: "SAPS / safety and security", next: "PUBLIC_SERVICE_STATUS", val: "SAFETY_SECURITY" },
+                { label: "SANDF / military", next: "PUBLIC_SERVICE_STATUS", val: "SANDF" },
+                { label: "State-owned entity / public company", next: "JUR_SOE", val: "SOE" },
+                { label: "Other / unsure", next: "PUBLIC_SERVICE_STATUS", val: "UNKNOWN" }
+            ],
+            saveAs: "public_service_sector"
+        },
+        PUBLIC_SERVICE_STATUS: {
+            msg: "What is your current employment situation?",
+            type: "buttons",
+            options: [
+                { label: "I was dismissed", next: "PUBLIC_SERVICE_DISMISSAL_DATE", val: "Dismissed" },
+                { label: "I am still employed", next: "PUBLIC_SERVICE_NARRATIVE", val: "Still employed" },
+                { label: "I resigned", next: "PUBLIC_SERVICE_NARRATIVE", val: "Resigned" },
+                { label: "Other", next: "PUBLIC_SERVICE_NARRATIVE", val: "Other" }
+            ],
+            saveAs: "employment_status"
+        },
+        PUBLIC_SERVICE_DISMISSAL_DATE: {
+            msg: "What was the exact date of your dismissal?",
+            type: "date",
+            next: "PUBLIC_SERVICE_INTERNAL_APPEAL",
+            saveAs: "public_service_dismissal_date"
+        },
+        PUBLIC_SERVICE_INTERNAL_APPEAL: {
+            msg: "Is an internal appeal or review currently pending?",
+            type: "buttons",
+            options: [
+                { label: "Yes, it is pending", next: "PUBLIC_SERVICE_NARRATIVE", val: "Pending" },
+                { label: "It was completed", next: "PUBLIC_SERVICE_NARRATIVE", val: "Completed" },
+                { label: "No appeal was lodged", next: "PUBLIC_SERVICE_NARRATIVE", val: "None" },
+                { label: "Unsure", next: "PUBLIC_SERVICE_NARRATIVE", val: "Unsure" }
+            ],
+            saveAs: "public_service_internal_appeal"
+        },
+        PUBLIC_SERVICE_NARRATIVE: {
+            msg: "Briefly tell us what happened so VRS has enough context to record the jurisdiction referral correctly.",
+            type: "text",
+            next: "PUBLIC_SERVICE_CONTACT_NAME",
+            saveAs: "incident_description"
+        },
+        PUBLIC_SERVICE_CONTACT_NAME: {
+            msg: "What is your full name?",
+            type: "text",
+            next: "PUBLIC_SERVICE_CONTACT_EMAIL",
+            saveAs: "client_name"
+        },
+        PUBLIC_SERVICE_CONTACT_EMAIL: {
+            msg: "What personal email address should VRS use for confidential correspondence?",
+            type: "text",
+            next: "PUBLIC_SERVICE_CONTACT_PHONE",
+            saveAs: "client_email"
+        },
+        PUBLIC_SERVICE_CONTACT_PHONE: {
+            msg: "What WhatsApp cell phone number should VRS use if follow-up is needed? Please include the country code.",
+            type: "text",
+            next: "PUBLIC_SERVICE_TRIAGE_END",
+            saveAs: "whatsapp_number"
+        },
+        PUBLIC_SERVICE_TRIAGE_END: {
+            msg: "Thank you. I have recorded this as a public-service jurisdiction matter for the correct forum rather than assessing it through the private-sector letter flow.",
+            type: "end",
+            triageOutcome: "PUBLIC_SERVICE"
         },
         JUR_SOE: {
             msg: "Are you a Schedule 2 SOE employee whose dispute remains CCMA-eligible?",
@@ -381,9 +452,9 @@
     const AI_SKIP_CONFIDENCE = 0.8;
     const AI_CAPTURE_CONFIDENCE = 0.65;
     const WEB_PROMPT_LIMIT = 15;
-    const RESERVED_CONTACT_STATES = new Set(["CONTACT_NAME", "CONTACT_EMAIL", "CONTACT_PHONE", "CLIENT_NAME", "CLIENT_EMAIL", "CLIENT_PHONE"]);
+    const RESERVED_CONTACT_STATES = new Set(["CONTACT_NAME", "CONTACT_EMAIL", "CONTACT_PHONE", "CLIENT_NAME", "CLIENT_EMAIL", "CLIENT_PHONE", "PUBLIC_SERVICE_CONTACT_NAME", "PUBLIC_SERVICE_CONTACT_EMAIL", "PUBLIC_SERVICE_CONTACT_PHONE"]);
     const REQUIRED_OPERATIONAL_STATES = new Set(["DESIRED_OUTCOME", "DESIRED_OUTCOME_OTHER", "COMPANY_NAME", "ADDRESSEE_NAME", "ADDRESSEE_POSITION", "COMPANY_CONTACT"]);
-    const CRITICAL_UNCAPPED_STATES = new Set(["FIRED_DATE", "RESIGN_DATE", "DISC_STATUS"]);
+    const CRITICAL_UNCAPPED_STATES = new Set(["FIRED_DATE", "RESIGN_DATE", "DISC_STATUS", "PUBLIC_SERVICE_SECTOR", "PUBLIC_SERVICE_STATUS", "PUBLIC_SERVICE_DISMISSAL_DATE", "PUBLIC_SERVICE_INTERNAL_APPEAL", "PUBLIC_SERVICE_NARRATIVE"]);
     const OPTIONAL_BUDGET_STATES = new Set([]);
 
     function webPromptCount() { return Number(collectedFacts._intake_prompt_count || 0); }
@@ -822,8 +893,8 @@
         }
         if (step.type === "end") {
             setTimeout(async () => {
-                if (step.triageOutcome) await triggerJurisdictionTriage(step.triageOutcome);
-                appendMessage(step.msg, "bot"); scrollToBottom();
+                const triageData = step.triageOutcome ? await triggerJurisdictionTriage(step.triageOutcome) : null;
+                appendMessage(triageData?.message || step.msg, "bot"); scrollToBottom();
             }, 500);
             return;
         }
@@ -959,6 +1030,7 @@
         if (saveKey === "allegation_nature") collectedFacts["misconduct_category"] = actualValue;
         if (saveKey === "advisory_topic") { collectedFacts["ancillary_topic"] = actualValue; if (actualValue !== "Hearing Prep") { collectedFacts["employment_status"] = "Advisory"; collectedFacts["wp_eligible"] = false; collectedFacts["wp_type"] = null; } }
         if (saveKey === "relevant_event_date") collectedFacts["incident_date"] = actualValue;
+        if (saveKey === "public_service_dismissal_date") collectedFacts["incident_date"] = actualValue;
         if (saveKey === "raised_internally") collectedFacts["internal_escalation"] = actualValue;
         if (saveKey === "incident_date" || saveKey === "relevant_event_date") await checkDeadlineNow();
 
@@ -984,7 +1056,8 @@
             const data = await res.json(); hideLoading();
             if (data.error) { console.error("Triage save error:", data.error); appendMessage("I could not save the triage record, but I can still give you the correct next step.", "bot"); return; }
             if (data.caseId) { activeCaseId = data.caseId; if (data.caseReference) appendMessage(`Your VRS case reference is ${data.caseReference}. Please keep this and quote it if you contact VRS through another channel.`, "bot"); console.log("Jurisdiction triage captured:", data.caseId); }
-        } catch (error) { hideLoading(); console.error("Triage save failed:", error); appendMessage("I could not save the triage record, but I can still give you the correct next step.", "bot"); }
+            return data;
+        } catch (error) { hideLoading(); console.error("Triage save failed:", error); appendMessage("I could not save the triage record, but I can still give you the correct next step.", "bot"); return null; }
     }
 
     async function triggerAIEvaluation() {
