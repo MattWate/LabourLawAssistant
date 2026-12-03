@@ -14,6 +14,7 @@ const { compareClientEmployerEmail, cleanEmail } = require('./lib/emailPrivacy')
 const { retentionMetadata } = require('./lib/privacyGovernance');
 const { determineProductRoute } = require('./lib/productRouting');
 const { deadlineStatus, deadlineMessage } = require('./lib/intakeSafety');
+const { publicServiceRoute, publicServiceClientMessage } = require('./lib/publicServiceRouting');
 
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
@@ -322,6 +323,39 @@ function buildCoreFacts(facts = {}, story = '', scorecard = {}, contextText = ''
 }
 
 function buildTriageFacts(facts = {}, outcome = 'UNKNOWN') {
+  if (outcome === 'PUBLIC_SERVICE') {
+    const route = publicServiceRoute(facts);
+    return {
+      ...facts,
+      track: 'JURISDICTION_TRIAGE',
+      track_label: 'Public service jurisdiction triage',
+      jurisdiction_outcome: 'PUBLIC_SERVICE',
+      public_service_route_code: route.route_code,
+      public_service_sector_label: route.label,
+      recommended_forum: route.forum,
+      referral_time_limit: route.referral,
+      legal_basis: route.route_code === 'SANDF_SPECIAL' ? ['Special military employment framework'] : ['LRA referral framework; sectoral bargaining-council jurisdiction'],
+      jurisdiction_answers: {
+        worker_status: facts.worker_status || null,
+        south_african_employer: facts.south_african_employer || null,
+        public_service_or_excluded_agency: facts.public_service_or_excluded_agency || null,
+        public_service_sector: facts.public_service_sector || null,
+        public_service_internal_appeal: facts.public_service_internal_appeal || null,
+        schedule_2_soe_ccma_eligible: facts.schedule_2_soe_ccma_eligible || null
+      },
+      wp_eligible: false,
+      wp_type: null,
+      merit_band: 'NOT_ASSESSED',
+      merit_assessed: false,
+      serviceability_status: 'OUT_OF_SCOPE',
+      ccma_deadline_status: route.referral?.status || facts.ccma_deadline_status || null,
+      recommended_next_step: publicServiceClientMessage(route),
+      attorney_review_flag: true,
+      wp_letter_status: 'NOT_APPLICABLE',
+      privacy_governance: facts.privacy_governance || retentionMetadata({ channel: facts.source || 'web' })
+    };
+  }
+
   const map = {
     CONTRACTOR: ['Independent contractor triage', 'Civil contract advice / dominant impression assessment', ['LRA s200A; dominant impression test']],
     CROSS_BORDER: ['Cross-border jurisdiction triage', 'International or cross-border employment advice', ['LRA s4; jurisdictional reach']],
@@ -525,7 +559,7 @@ exports.handler = async (event) => {
       const triage = buildTriageFacts(body.facts || {}, body.outcome || 'UNKNOWN');
       const { data, error } = await supabase.from('cases').insert({
         client_name: body.facts?.client_name || 'Jurisdiction triage lead',
-        contact_info: body.facts?.contact_info || null,
+        contact_info: body.facts?.contact_info || body.facts?.whatsapp_number || body.facts?.client_email || null,
         issue_summary: triage.recommended_next_step,
         case_facts: triage,
         status: 'jurisdiction_triage',
@@ -558,13 +592,17 @@ exports.handler = async (event) => {
 
       const publicServiceAnswer = String(facts.public_service_or_excluded_agency || '').trim().toLowerCase();
       if (['yes', 'true', 'public service', 'government'].includes(publicServiceAnswer)) {
+        const route = publicServiceRoute(facts);
         scorecard.merit_band = 'NOT_ASSESSED';
         scorecard.merit_assessed = false;
         scorecard.serviceability_status = 'OUT_OF_SCOPE';
         scorecard.wp_eligible = false;
         scorecard.wp_type = null;
-        scorecard.recommended_forum = 'Relevant public-service bargaining council (for example PSCBC, GPSSBC, ELRC or SSSBC), depending on employer and sector';
-        scorecard.recommended_next_step = `This matter is outside the automated VRS service route because it appears to be a public-service matter. The legal merits have not been rejected. Protect any applicable referral deadline and route the dispute to the relevant public-service bargaining council or specialist forum.`;
+        scorecard.public_service_route_code = route.route_code;
+        scorecard.recommended_forum = route.forum;
+        scorecard.ccma_deadline_status = route.referral?.status || null;
+        scorecard.referral_time_limit = route.referral;
+        scorecard.recommended_next_step = publicServiceClientMessage(route);
       } else {
         scorecard.merit_assessed = true;
         scorecard.serviceability_status = 'IN_SCOPE';
