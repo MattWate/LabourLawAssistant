@@ -48,6 +48,30 @@ async function findReviewCase(token) {
   return data || null;
 }
 
+function extractExplicitClientCorrections(changes = '', facts = {}) {
+  const text = String(changes || '').trim();
+  const patch = {};
+  const metadata = { ...(facts._fact_metadata || {}) };
+
+  const serviceMatch = text.match(/(?:service|worked|working|employed|employment)[^.!?]{0,60}?\b((?:just\s+over|over|approximately|about|nearly)?\s*(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\s+years?)\b/i);
+  if (serviceMatch) {
+    const value = serviceMatch[1].replace(/\s+/g, ' ').trim();
+    patch.length_of_service = value;
+    patch.tenure = value;
+    metadata.length_of_service = {
+      source: 'client_revision_correction',
+      confirmed: true,
+      confidence: 1,
+      evidence: text.slice(0, 500),
+      captured_at: new Date().toISOString()
+    };
+    metadata.tenure = { ...metadata.length_of_service };
+  }
+
+  if (Object.keys(patch).length) patch._fact_metadata = metadata;
+  return patch;
+}
+
 function cleanEmail(value) {
   const text = String(value || '').trim();
   const match = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
@@ -212,8 +236,10 @@ exports.handler = async (event) => {
       if (changes.length > 4000) return json(400, { error: 'Please keep the requested changes under 4,000 characters.' });
 
       const revisionRound = Number(facts.client_revision_round || 0) + 1;
+      const explicitCorrections = extractExplicitClientCorrections(changes, facts);
       const updatedFacts = {
         ...facts,
+        ...explicitCorrections,
         client_review_completed_at: now,
         client_review_outcome: 'changes_requested',
         client_requested_changes: changes,
