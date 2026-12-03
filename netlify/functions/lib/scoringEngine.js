@@ -270,10 +270,10 @@ function scoreAncillary(facts, breakdown, story) {
   if (warningMatter) {
     substantive = 4;
     procedural = 4;
-    if (hasAny(story, ['bereavement', 'death in the family', 'funeral', 'compassionate'])) { substantive += 2; add(breakdown, 'substantive', 2, 'Bereavement or compassionate context may provide a substantive defence to the warning', 'Schedule 8 Item 3'); }
-    if (hasAny(story, ['delegated authority', 'acting manager', 'manager approved', 'authorised', 'permission'])) { substantive += 2; add(breakdown, 'substantive', 2, 'Delegated authority or approval may undermine the misconduct basis for the warning', 'Schedule 8 Item 3'); }
+    if (hasAny(story, ['bereavement', 'death in the family', 'funeral', 'compassionate'])) { substantive += 2; add(breakdown, 'substantive', 2, 'Bereavement or compassionate context may provide a substantive defence to the warning', '2025 Code of Practice: Dismissal paras 7-9'); }
+    if (hasAny(story, ['delegated authority', 'acting manager', 'manager approved', 'authorised', 'permission'])) { substantive += 2; add(breakdown, 'substantive', 2, 'Delegated authority or approval may undermine the misconduct basis for the warning', '2025 Code of Practice: Dismissal paras 7-9'); }
     if (hasAny(story, ['no hearing', 'not heard', 'no chance to explain', 'without asking me'])) { procedural += 3; add(breakdown, 'procedural', 3, 'No meaningful opportunity to respond before the warning', '2025 Code of Practice: Dismissal para 11'); }
-    if (hasAny(story, ['final written warning', 'final warning'])) { substantive += 1; add(breakdown, 'substantive', 1, 'A final written warning raises proportionality concerns where the underlying facts are disputed', 'Schedule 8 Items 3 and 4'); }
+    if (hasAny(story, ['final written warning', 'final warning'])) { substantive += 1; add(breakdown, 'substantive', 1, 'A final written warning raises proportionality concerns where the underlying facts are disputed', '2025 Code of Practice: Dismissal paras 7-11'); }
     if (hasAny(story, ['appealed', 'appeal', 'grievance', 'emailed hr', 'raised internally'])) { procedural += 1; add(breakdown, 'procedural', 1, 'Internal challenge or escalation has been attempted', 'LRA s186(2)(c)'); }
     substantive += tenurePoint(facts, breakdown);
     return { substantive, procedural };
@@ -337,7 +337,7 @@ function ancillarySubtype(facts = {}) {
 function ancillaryLegalBasis(facts = {}) {
   const subtype = ancillarySubtype(facts);
   if (subtype === 'SUSPENSION') return ['LRA s186(2)(b)', 'LRA s186(2)(c)', '2025 Code of Practice: Dismissal para 11'];
-  if (subtype === 'WARNING') return ['LRA s186(2)(c)', 'Schedule 8 Item 3', '2025 Code of Practice: Dismissal para 11'];
+  if (subtype === 'WARNING') return ['LRA s186(2)(c)', '2025 Code of Practice: Dismissal paras 7-9', '2025 Code of Practice: Dismissal para 11'];
   if (subtype === 'PAY') return ['BCEA s34', 'BCEA s77'];
   if (subtype === 'GRIEVANCE') return ['Internal grievance procedure', 'LRA s186(2) where applicable'];
   return ['LRA s186(2) where applicable', 'Internal disciplinary or grievance procedure'];
