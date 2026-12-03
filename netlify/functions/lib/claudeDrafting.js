@@ -867,5 +867,6 @@ module.exports = {
   buildCaseBrief,
   callClaudeForWpDraft,
   enforceOutwardDraftRules,
-  cleanOutwardText
+  cleanOutwardText,
+  mandatoryDraftingDefects
 };
