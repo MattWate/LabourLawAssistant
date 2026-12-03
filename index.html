@@ -1163,7 +1163,12 @@
         try {
             const res = await fetch('/.netlify/functions/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: "close", caseId: activeCaseId, wants_letter: wantsLetter, mandate_acceptance: wantsLetter ? collectedFacts.mandate_acceptance : null, payment_start_consent: wantsLetter ? collectedFacts.payment_start_consent : null }) });
             const data = await res.json(); hideLoading();
-            if (data.error) appendMessage("An error occurred: " + data.error, "bot"); else appendMessage(data.closing_message, "bot");
+            if (data.error) {
+                const ref = data.support_reference ? ` Reference: ${data.support_reference}.` : "";
+                appendMessage(data.code === "SERVICE_UNAVAILABLE"
+                    ? `Justine is temporarily unable to complete this step. Please try again shortly or contact VRS.${ref}`
+                    : "I could not complete this step safely. Please contact VRS for assistance.", "bot");
+            } else appendMessage(data.closing_message, "bot");
         } catch(e) { hideLoading(); appendMessage("An error occurred trying to close the case.", "bot"); console.error(e); }
     }
 
