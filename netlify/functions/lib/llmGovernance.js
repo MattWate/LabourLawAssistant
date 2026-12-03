@@ -412,8 +412,16 @@ function mergeGovernanceFacts(existingFacts = {}, governance = {}) {
     Object.assign(merged, markClaudeInference(merged, 'ancillary_topic', { confidence: governance.confidence }));
   }
 
-  const flags = [...(Array.isArray(merged.override_flags) ? merged.override_flags : []), ...(governance.override_flags || [])];
-  if (flags.length) merged.override_flags = [...new Set(flags)];
+  const confirmedFlags = Array.isArray(existingFacts.override_flags) ? existingFacts.override_flags : [];
+  if (confirmedFlags.length) merged.override_flags = [...new Set(confirmedFlags)];
+
+  if (Array.isArray(governance.override_flags) && governance.override_flags.length) {
+    merged._candidate_override_flags = [...new Set(governance.override_flags)];
+    Object.assign(merged, markClaudeInference(merged, '_candidate_override_flags', {
+      source: 'claude_inference',
+      confidence: governance.confidence
+    }));
+  }
 
   merged.llm_governance = {
     source: governance.source,
