@@ -64,6 +64,11 @@ async function linkWebCaseToWhatsApp({ caseId, facts = {}, caseFacts = {} }) {
 }
 
 
+function validUuid(value) {
+  const text = String(value || '').trim();
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(text) ? text : null;
+}
+
 function checkpointHash(token = '') {
   return crypto.createHash('sha256').update(String(token || '')).digest('hex');
 }
@@ -575,8 +580,8 @@ exports.handler = async (event) => {
       const clientOutcome = clientOutcomeFor(caseFacts, scorecard);
 
       let data;
-      const checkpointId = originalFacts._checkpoint_case_id || null;
-      const checkpointToken = originalFacts._checkpoint_token || null;
+      const checkpointId = validUuid(originalFacts._checkpoint_case_id);
+      const checkpointToken = checkpointId ? (originalFacts._checkpoint_token || null) : null;
       const evaluatedFacts = {
         ...caseFacts,
         client_outcome_message: clientOutcome,
@@ -599,7 +604,7 @@ exports.handler = async (event) => {
           contact_info: facts.whatsapp_number || facts.contact_info || facts.client_email || checkpoint.contact_info,
           issue_summary: fullStory || 'Gathered via automated intake.',
           case_facts: mergedFacts,
-          status: 'new',
+          status: scorecard.serviceability_status === 'OUT_OF_SCOPE' ? 'jurisdiction_triage' : 'new',
           letter_status: scorecard.wp_eligible ? 'not_drafted' : 'not_applicable',
           updated_at: new Date().toISOString()
         }).eq('id', checkpointId).select().single();
@@ -611,7 +616,7 @@ exports.handler = async (event) => {
           contact_info: facts.whatsapp_number || facts.contact_info || facts.client_email || null,
           issue_summary: fullStory || 'Gathered via automated intake.',
           case_facts: cleanCheckpointFacts(evaluatedFacts),
-          status: 'new',
+          status: scorecard.serviceability_status === 'OUT_OF_SCOPE' ? 'jurisdiction_triage' : 'new',
           letter_status: scorecard.wp_eligible ? 'not_drafted' : 'not_applicable'
         }).select().single();
         if (error) throw error;
