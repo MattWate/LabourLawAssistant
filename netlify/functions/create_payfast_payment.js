@@ -43,7 +43,12 @@ function firstAndLast(name = '') {
 
 function emailFrom(contact = '') {
   const found = String(contact || '').match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
-  return found ? found[0] : (process.env.PAYFAST_FALLBACK_EMAIL || 'payments@example.com');
+  if (found) return found[0];
+
+  const fallback = String(process.env.PAYFAST_FALLBACK_EMAIL || '').trim();
+  if (fallback && /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(fallback)) return fallback;
+
+  throw new Error('Client email is required before PayFast checkout');
 }
 
 function wpEligible(facts = {}) {
@@ -144,6 +149,11 @@ exports.handler = async (event) => {
     });
   } catch (error) {
     console.error('create_payfast_payment error:', error);
-    return json(error.message === 'Unauthorized' ? 401 : 500, { error: error.message });
+    const statusCode = error.message === 'Unauthorized'
+      ? 401
+      : error.message === 'Client email is required before PayFast checkout'
+        ? 400
+        : 500;
+    return json(statusCode, { error: error.message });
   }
 };

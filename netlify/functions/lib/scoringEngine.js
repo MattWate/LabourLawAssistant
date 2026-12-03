@@ -270,10 +270,10 @@ function scoreAncillary(facts, breakdown, story) {
   if (warningMatter) {
     substantive = 4;
     procedural = 4;
-    if (hasAny(story, ['bereavement', 'death in the family', 'funeral', 'compassionate'])) { substantive += 2; add(breakdown, 'substantive', 2, 'Bereavement or compassionate context may provide a substantive defence to the warning', 'Schedule 8 Item 3'); }
-    if (hasAny(story, ['delegated authority', 'acting manager', 'manager approved', 'authorised', 'permission'])) { substantive += 2; add(breakdown, 'substantive', 2, 'Delegated authority or approval may undermine the misconduct basis for the warning', 'Schedule 8 Item 3'); }
+    if (hasAny(story, ['bereavement', 'death in the family', 'funeral', 'compassionate'])) { substantive += 2; add(breakdown, 'substantive', 2, 'Bereavement or compassionate context may provide a substantive defence to the warning', '2025 Code of Practice: Dismissal paras 7-9'); }
+    if (hasAny(story, ['delegated authority', 'acting manager', 'manager approved', 'authorised', 'permission'])) { substantive += 2; add(breakdown, 'substantive', 2, 'Delegated authority or approval may undermine the misconduct basis for the warning', '2025 Code of Practice: Dismissal paras 7-9'); }
     if (hasAny(story, ['no hearing', 'not heard', 'no chance to explain', 'without asking me'])) { procedural += 3; add(breakdown, 'procedural', 3, 'No meaningful opportunity to respond before the warning', '2025 Code of Practice: Dismissal para 11'); }
-    if (hasAny(story, ['final written warning', 'final warning'])) { substantive += 1; add(breakdown, 'substantive', 1, 'A final written warning raises proportionality concerns where the underlying facts are disputed', 'Schedule 8 Items 3 and 4'); }
+    if (hasAny(story, ['final written warning', 'final warning'])) { substantive += 1; add(breakdown, 'substantive', 1, 'A final written warning raises proportionality concerns where the underlying facts are disputed', '2025 Code of Practice: Dismissal paras 7-11'); }
     if (hasAny(story, ['appealed', 'appeal', 'grievance', 'emailed hr', 'raised internally'])) { procedural += 1; add(breakdown, 'procedural', 1, 'Internal challenge or escalation has been attempted', 'LRA s186(2)(c)'); }
     substantive += tenurePoint(facts, breakdown);
     return { substantive, procedural };
@@ -309,10 +309,52 @@ function scoreByTrack(track, facts, breakdown) {
 
   let substantive = 3, procedural = 3;
   if (track === 'UD-RETRENCHMENT') {
-    if (hasAny(story, ['no s189', 'no section 189', 'no written notice'])) { procedural += 4; add(breakdown, 'procedural', 4, 'No written s189(3) notice appears to have been issued', 'LRA s189(3)'); }
-    if (isNo(facts.proc_consultation) || hasAny(story, ['no consultation', 'brief consultation'])) { procedural += 3; add(breakdown, 'procedural', 3, 'Consultation appears inadequate', 'LRA s189'); }
-    if (hasAny(story, ['unfair selection', 'selection criteria', 'last in first out', 'lifo'])) { substantive += 3; add(breakdown, 'substantive', 3, 'Selection criteria may be unfair or undisclosed', 'LRA s189'); }
-    if (hasAny(story, ['role refilled', 'replaced me', 'same role advertised', 'sham retrenchment'])) { substantive += 3; add(breakdown, 'substantive', 3, 'Facts may indicate a sham retrenchment', 'LRA s189'); }
+    const consultation = clean(facts.retrenchment_consultation || facts.proc_consultation);
+    const operationalReason = clean(facts.operational_reason_plausible);
+    const roleRefilled = clean(facts.role_refilled);
+    const severance = clean(facts.severance_pay);
+
+    if (isNo(facts.s189_notice) || hasAny(story, ['no s189', 'no section 189', 'no written notice'])) {
+      procedural += 4;
+      add(breakdown, 'procedural', 4, 'No written s189(3) notice appears to have been issued', 'LRA s189(3)');
+    }
+
+    if (consultation.includes('no consultation') || isNo(facts.proc_consultation) || hasAny(story, ['no consultation'])) {
+      procedural += 3;
+      add(breakdown, 'procedural', 3, 'Consultation appears absent or inadequate', 'LRA s189');
+    } else if (consultation.includes('brief') || hasAny(story, ['brief consultation'])) {
+      procedural += 1.5;
+      add(breakdown, 'procedural', 1.5, 'Consultation may have been too limited to satisfy a meaningful joint-consensus process', 'LRA s189');
+    }
+
+    if (isNo(facts.selection_criteria_objective) || hasAny(story, ['unfair selection', 'selection criteria', 'last in first out', 'lifo'])) {
+      substantive += 3;
+      add(breakdown, 'substantive', 3, 'Selection criteria may be unfair or undisclosed', 'LRA s189');
+    }
+
+    if (isNo(facts.retrenchment_alternatives) || hasAny(story, ['no alternatives', 'no redeployment', 'no short time'])) {
+      substantive += 2;
+      procedural += 1;
+      add(breakdown, 'substantive', 2, 'Alternatives to dismissal may not have been properly considered', 'LRA s189');
+      add(breakdown, 'procedural', 1, 'The consultation process may not have explored reasonable alternatives', 'LRA s189');
+    }
+
+    if (operationalReason.includes('doubt')) {
+      substantive += 2;
+      add(breakdown, 'substantive', 2, 'The stated operational rationale is disputed or may require closer scrutiny', 'LRA s189');
+    }
+
+    if (roleRefilled === 'yes' || hasAny(story, ['role refilled', 'role was refilled', 'replaced me', 'same role advertised', 'sham retrenchment'])) {
+      substantive += 3;
+      add(breakdown, 'substantive', 3, 'Facts may indicate that the operational rationale or selection requires close scrutiny', 'LRA s189');
+    }
+
+    if (severance === 'no' || severance.includes('less')) {
+      procedural += 1;
+      add(breakdown, 'procedural', 1, 'Severance entitlement may not have been correctly offered or calculated', 'BCEA s41');
+    }
+
+    substantive += tenurePoint(facts, breakdown);
   }
   if (track === 'PDA') {
     if (isNo(facts.proc_notice) || hasAny(story, ['less than 48 hours', 'same day notice', 'no charge sheet'])) { procedural += 3; add(breakdown, 'procedural', 3, 'Charge sheet or notice period appears defective', '2025 Code of Practice: Dismissal para 11'); }
@@ -337,7 +379,7 @@ function ancillarySubtype(facts = {}) {
 function ancillaryLegalBasis(facts = {}) {
   const subtype = ancillarySubtype(facts);
   if (subtype === 'SUSPENSION') return ['LRA s186(2)(b)', 'LRA s186(2)(c)', '2025 Code of Practice: Dismissal para 11'];
-  if (subtype === 'WARNING') return ['LRA s186(2)(c)', 'Schedule 8 Item 3', '2025 Code of Practice: Dismissal para 11'];
+  if (subtype === 'WARNING') return ['LRA s186(2)(c)', '2025 Code of Practice: Dismissal paras 7-9', '2025 Code of Practice: Dismissal para 11'];
   if (subtype === 'PAY') return ['BCEA s34', 'BCEA s77'];
   if (subtype === 'GRIEVANCE') return ['Internal grievance procedure', 'LRA s186(2) where applicable'];
   return ['LRA s186(2) where applicable', 'Internal disciplinary or grievance procedure'];
