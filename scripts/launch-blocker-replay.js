@@ -8,6 +8,7 @@ const {extractExplicitClientCorrections}=require('../netlify/functions/lib/clien
 const {normaliseGovernance,mergeGovernanceFacts}=require('../netlify/functions/lib/llmGovernance');
 const {validateLegalAuthorities,verifiedAuthoritySummary}=require('../netlify/functions/lib/legalAuthorityRegistry');
 const {mandatoryDraftingDefects}=require('../netlify/functions/lib/claudeDrafting');
+const {publicServiceRoute,publicServiceClientMessage}=require('../netlify/functions/lib/publicServiceRouting');
 const {factsForDeterministicDecision}=require('../netlify/functions/lib/factProvenance');
 
 const ROOT=path.join(__dirname,'..');
@@ -169,6 +170,34 @@ await check('CARD05-L11/L12','Targeted revision cannot reword >30% of source par
   assert(!r.ok,'10-of-27 paragraph rewrite still passed integrity');
   assert(r.metrics.changed_line_ratio>.30,'line-change detector did not see broad rewrite');
   return `changed-line ratio ${r.metrics.changed_line_ratio}; rejected`;
+});
+
+await check('CARD17-F23','Public-service web intake branches to dedicated jurisdiction triage',()=>{
+  const web=read('index.html');
+  assert(/JUR_PUBLIC_SERVICE:[\s\S]{0,1200}label:\s*"Yes",\s*next:\s*"PUBLIC_SERVICE_SECTOR"/.test(web),'public-service Yes still enters ordinary START flow');
+  assert(!/JUR_PUBLIC_SERVICE:[\s\S]{0,900}label:\s*"Yes",\s*next:\s*"START"/.test(web),'public-service Yes still points to START');
+  for(const state of ['PUBLIC_SERVICE_SECTOR','PUBLIC_SERVICE_STATUS','PUBLIC_SERVICE_DISMISSAL_DATE','PUBLIC_SERVICE_INTERNAL_APPEAL','PUBLIC_SERVICE_NARRATIVE','PUBLIC_SERVICE_TRIAGE_END']) {
+    assert(web.includes(state+':'),state+' is missing from public-service triage flow');
+  }
+  assert(web.includes('public_service_internal_appeal'),'internal appeal status is not captured');
+  return 'public-service clients bypass ordinary private-sector classification and capture sector/status/date/appeal/context';
+});
+
+await check('CARD17-F23-ROUTE','Public-service sector maps to the correct bargaining-council family',()=>{
+  const now=new Date('2026-12-03T10:00:00Z');
+  const general=publicServiceRoute({public_service_sector:'GENERAL_GOVERNMENT',employment_status:'Dismissed',incident_date:'2026-11-20',public_service_internal_appeal:'Pending'},now);
+  const education=publicServiceRoute({public_service_sector:'PUBLIC_EDUCATION',employment_status:'Dismissed',incident_date:'2026-11-20'},now);
+  const health=publicServiceRoute({public_service_sector:'PUBLIC_HEALTH_SOCIAL'},now);
+  const safety=publicServiceRoute({public_service_sector:'SAFETY_SECURITY'},now);
+  const military=publicServiceRoute({public_service_sector:'SANDF',employment_status:'Dismissed',incident_date:'2026-11-20'},now);
+  assert(general.route_code==='GPSSBC','general public service did not route to GPSSBC');
+  assert(education.route_code==='ELRC','public education did not route to ELRC');
+  assert(health.route_code==='PHSDSBC','public health/social development did not route to PHSDSBC');
+  assert(safety.route_code==='SSSBC','safety/security did not route to SSSBC');
+  assert(military.route_code==='SANDF_SPECIAL','SANDF was incorrectly routed through an LRA bargaining council');
+  assert(general.referral?.ordinary_days===30 && general.referral.status.status==='WITHIN_WINDOW','dismissal 30-day route/deadline missing');
+  assert(/internal appeal/i.test(publicServiceClientMessage(general)),'pending internal appeal warning missing');
+  return 'GPSSBC / ELRC / PHSDSBC / SSSBC / SANDF special routing is deterministic; dismissal route carries 30-day warning';
 });
 
 await check('CARD17-F24/P30','Public-service evaluation cannot use undefined UUID and persists triage state',()=>{
