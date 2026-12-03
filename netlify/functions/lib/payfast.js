@@ -28,7 +28,12 @@ function getPayfastValidateUrl() {
 }
 
 function encodePayfastValue(value) {
-  return encodeURIComponent(String(value).trim()).replace(/%20/g, '+');
+  // Match PHP urlencode(), which PayFast's reference SDK uses for payment
+  // signatures: spaces become "+", and RFC3986 characters that
+  // encodeURIComponent leaves unescaped are percent-encoded.
+  return encodeURIComponent(String(value).trim())
+    .replace(/[!'()*~]/g, ch => '%' + ch.charCodeAt(0).toString(16).toUpperCase())
+    .replace(/%20/g, '+');
 }
 
 function orderedKeys(data = {}) {
@@ -133,6 +138,7 @@ async function validateWithPayfast(rawBody = '') {
 module.exports = {
   getPayfastBaseUrl,
   getPayfastValidateUrl,
+  encodePayfastValue,
   generateSignature,
   verifySignature,
   verifyRawItnSignature,
