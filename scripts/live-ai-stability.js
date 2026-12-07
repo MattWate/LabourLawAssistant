@@ -64,7 +64,22 @@ function mode(values){
   return Object.entries(counts).sort((a,b)=>b[1]-a[1])[0]||['',0];
 }
 function pickTrack(data){
-  return norm(data.primary_track||data.governance?.primary_track||data.hydrated_facts?.track||data.category);
+  const canonical = norm(data.primary_track||data.governance?.primary_track||data.hydrated_facts?.track);
+  if (canonical) return canonical;
+
+  const category = norm(data.category);
+  const reason = norm(data.dismissal_reason_type).toLowerCase();
+  if (category === 'Dismissed') {
+    if (reason.includes('misconduct')) return 'UD-MISCONDUCT';
+    if (reason.includes('poor performance')) return 'UD-POOR_PERFORMANCE';
+    if (reason.includes('incapacity')) return 'UD-INCAPACITY';
+    if (reason.includes('retrenchment')) return 'UD-RETRENCHMENT';
+    return 'UD-UNKNOWN';
+  }
+  if (category === 'Resigned') return 'CD';
+  if (category === 'Discrimination') return 'AUD';
+  if (category === 'Advisory') return norm(data.advisory_topic)==='Hearing Prep' ? 'PDA' : 'ANC';
+  return category;
 }
 function pickAdvisory(data){
   return norm(data.advisory_topic||data.governance?.advisory_topic||data.hydrated_facts?.advisory_topic);
@@ -104,6 +119,9 @@ function stableFacts(data){
           protected_ground:protectedGround(data),
           governance_ok:data.governance?.ok===true,
           governance_source:data.governance?.source||null,
+          governance_error:data.governance?.log?.error||null,
+          fallback_category:data.category||null,
+          fallback_dismissal_reason:data.dismissal_reason_type||null,
           confidence:data.governance?.confidence??data.confidence??null,
           facts:stableFacts(data)
         });
@@ -128,10 +146,12 @@ function stableFacts(data){
     const advisoryAgreement=s.expectedAdvisory
       ? (okRuns.length?okRuns.filter(r=>s.expectedAdvisory.includes(r.advisory)).length/okRuns.length:0)
       : null;
+    const governanceFailureRate = okRuns.length ? governanceFailures / okRuns.length : 1;
     const pass=
       okRuns.length===REPEATS &&
       expectedAgreement>=0.875 &&
       trackAgreement>=0.875 &&
+      governanceFailureRate<=0.25 &&
       forbiddenFlagHits.length===0 &&
       protectedGroundHits.length===0 &&
       (advisoryAgreement===null||advisoryAgreement>=0.75);
@@ -145,6 +165,8 @@ function stableFacts(data){
       expected_track_agreement:Number(expectedAgreement.toFixed(3)),
       advisory_agreement:advisoryAgreement===null?null:Number(advisoryAgreement.toFixed(3)),
       governance_failures:governanceFailures,
+      governance_failure_rate:Number(governanceFailureRate.toFixed(3)),
+      governance_errors:[...new Set(okRuns.map(r=>r.governance_error).filter(Boolean))],
       forbidden_flag_hits:forbiddenFlagHits,
       forbidden_protected_ground_hits:protectedGroundHits,
       runs
@@ -155,6 +177,7 @@ function stableFacts(data){
       'trackAgreement='+Math.round(trackAgreement*100)+'%',
       'expected='+Math.round(expectedAgreement*100)+'%',
       'governanceFailures='+governanceFailures,
+      governanceFailures ? 'governanceError='+[...new Set(okRuns.map(r=>r.governance_error).filter(Boolean))].join(' || ').slice(0,500) : '',
       'forbiddenFlags='+forbiddenFlagHits.length,
       'protectedGroundHits='+protectedGroundHits.length);
   }
