@@ -8,6 +8,9 @@ on:
       - 'scripts/live-browser-assurance.js'
       - 'scripts/live-ai-stability.js'
       - 'scripts/pdf-visual-assurance.py'
+      - 'scripts/resilience-concurrency-assurance.js'
+      - 'netlify/functions/lib/llmGovernance.js'
+      - 'netlify/functions/ask.js'
       - '.github/workflows/pre-uat-humanlike-assurance.yml'
   push:
     branches: [main]
