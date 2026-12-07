@@ -155,9 +155,12 @@ async function noRawErrors(page){
       for(const [name,width,height] of [['desktop',1440,1000],['mobile',390,844]]){
         const page=await browser.newPage({viewport:{width,height},isMobile:name==='mobile'});
         await page.goto(BASE+'/admin-workstation.html',{waitUntil:'domcontentloaded',timeout:30000});
-        await page.getByText('VRS Case Workstation',{exact:false}).first().waitFor({state:'visible',timeout:10000});
-        const inputCount=await page.locator('input').count();
-        if(inputCount<1)throw new Error(name+' admin login has no input controls');
+        await page.locator('#login').waitFor({state:'visible',timeout:10000});
+        await page.locator('#auth-email').waitFor({state:'visible',timeout:10000});
+        await page.locator('#auth-password').waitFor({state:'visible',timeout:10000});
+        await page.locator('#auth-btn').waitFor({state:'visible',timeout:10000});
+        const heading=(await page.locator('#login h1').innerText()).trim();
+        if(!/Case Workstation/i.test(heading))throw new Error(name+' admin login heading unexpected: '+heading);
         const txt=(await page.locator('body').innerText()).toLowerCase();
         if(txt.includes('invalid input syntax for type uuid'))throw new Error(name+' admin exposed backend error');
         await screenshot(page,'admin-login-'+name+'.png');
