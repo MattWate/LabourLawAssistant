@@ -48,9 +48,11 @@ jobs:
         run: node scripts/live-browser-assurance.js
 
       - name: Run repeated live AI stability matrix
+        if: always()
         run: node scripts/live-ai-stability.js
 
       - name: Run raster PDF visual checks
+        if: always()
         run: python3 scripts/pdf-visual-assurance.py
 
       - name: Publish humanlike assurance summary
