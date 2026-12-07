@@ -4,6 +4,7 @@ const { loadWpSkillSet, buildProtectedPromptContext } = require('./lib/skillRegi
 const { buildCaseBrief, callClaudeForWpDraft } = require('./lib/claudeDrafting');
 const { factsForDeterministicDecision } = require('./lib/factProvenance');
 const { normaliseLetterStructure, letterStructureToPlainText } = require('./lib/letterStructure');
+const { recordAiUsage } = require('./lib/aiUsage');
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_KEY;
@@ -108,7 +109,7 @@ exports.handler = async (event) => {
 
     const { data: caseData, error: caseErr } = await supabase
       .from('cases')
-      .select('case_facts,payment_status,wp_generation_unlocked')
+      .select('case_facts,payment_status,wp_generation_unlocked,client_reference')
       .eq('id', caseId)
       .single();
     if (caseErr || !caseData) throw new Error(`Case not found: ${caseErr?.message || caseId}`);
@@ -152,6 +153,27 @@ exports.handler = async (event) => {
     });
 
     const { draft, log } = await callClaudeForWpDraft({ skillContext, caseBrief, skillSet });
+
+    for (const call of (Array.isArray(log.calls) ? log.calls : [])) {
+      await recordAiUsage(supabase, {
+        provider: call.provider || 'anthropic',
+        model: call.model || log.model || 'unknown',
+        purpose: call.purpose || 'wp_drafting',
+        usage: call.usage || {},
+        caseId,
+        clientReference: caseData.client_reference || null,
+        correlationId: facts._usage_correlation_id || null,
+        status: call.status || 'success',
+        providerRequestId: call.provider_request_id || null,
+        startedAt: call.started_at || null,
+        completedAt: call.completed_at || null,
+        metadata: {
+          track: caseBrief.track || null,
+          revision_round: Number(caseBrief.revision_round || 0),
+          quality_floor: Number(log.quality_floor || 0) || null
+        }
+      });
+    }
 
     await recordProgress(caseId, 'CLAUDE_COMPLETED', {
       wp_generation_claude_completed_at: new Date().toISOString()
