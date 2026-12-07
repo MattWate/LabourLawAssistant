@@ -1,0 +1,81 @@
+name: Pre-UAT Humanlike Assurance
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/live-browser-assurance.js'
+      - 'scripts/live-ai-stability.js'
+      - 'scripts/pdf-visual-assurance.py'
+      - '.github/workflows/pre-uat-humanlike-assurance.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/live-browser-assurance.js'
+      - 'scripts/live-ai-stability.js'
+      - 'scripts/pdf-visual-assurance.py'
+      - '.github/workflows/pre-uat-humanlike-assurance.yml'
+
+jobs:
+  humanlike-assurance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      JUSTINE_BASE_URL: https://labourlawassist.netlify.app
+      AI_STABILITY_REPEATS: '8'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install project dependencies
+        run: npm install --ignore-scripts
+
+      - name: Install browser and raster tooling
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+          sudo apt-get update
+          sudo apt-get install -y poppler-utils python3-pil
+
+      - name: Generate current PDF assurance samples
+        run: node scripts/deep-system-assurance.js
+
+      - name: Run browser-driven human journeys
+        run: node scripts/live-browser-assurance.js
+
+      - name: Run repeated live AI stability matrix
+        run: node scripts/live-ai-stability.js
+
+      - name: Run raster PDF visual checks
+        run: python3 scripts/pdf-visual-assurance.py
+
+      - name: Publish humanlike assurance summary
+        if: always()
+        run: |
+          {
+            echo "# Pre-UAT Humanlike Assurance"
+            echo
+            for f in               artifacts/humanlike-assurance/browser-assurance.md               artifacts/humanlike-assurance/ai-stability.md               artifacts/humanlike-assurance/pdf-visual-assurance.md; do
+              if [ -f "$f" ]; then
+                cat "$f"
+                echo
+              fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload humanlike assurance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: justine-pre-uat-humanlike-assurance-${{ github.sha }}
+          path: |
+            artifacts/humanlike-assurance/
+            artifacts/deep-system-assurance/deep-system-assurance.json
+            artifacts/deep-system-assurance/sample-short-letter.pdf
+            artifacts/deep-system-assurance/sample-multipage-letter.pdf
+          if-no-files-found: warn
+          retention-days: 30
