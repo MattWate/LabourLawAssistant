@@ -1,4 +1,5 @@
 const { getClaudeModel, anthropicHeaders, modelAuditMetadata } = require('./claudeConfig');
+const { recordAiUsage } = require('./aiUsage');
 const { factsForDeterministicDecision, buildFactTrace } = require('./factProvenance');
 
 const FORUM_BY_TRACK = {
@@ -93,7 +94,10 @@ function baseDetermination({ facts = {}, scorecard = {}, sourceLinks = [] }) {
   };
 }
 
-async function explainDeterministicDetermination({ facts = {}, scorecard = {}, sourceLinks = [] }) {
+async function explainDeterministicDetermination({
+  facts = {}, scorecard = {}, sourceLinks = [],
+  supabase = null, caseId = null, clientReference = null, correlationId = null
+}) {
   const confirmedFacts = factsForDeterministicDecision(facts);
   const base = baseDetermination({ facts: confirmedFacts, scorecard, sourceLinks });
 
@@ -155,6 +159,20 @@ system: 'Return valid JSON only. Deterministic scores and posture are immutable.
     const payload = await response.json();
     const text = (payload.content || []).filter(x => x?.type === 'text').map(x => x.text || '').join('\n').trim();
     const parsed = parseJsonOnly(text);
+    const completedAt = new Date().toISOString();
+    await recordAiUsage(supabase, {
+      provider: 'anthropic',
+      model: getClaudeModel(),
+      purpose: 'determination_explanation',
+      usage: payload.usage || {},
+      caseId,
+      clientReference,
+      correlationId: correlationId || facts?._usage_correlation_id || null,
+      status: 'success',
+      providerRequestId: payload.id || null,
+      completedAt,
+      metadata: { track: scorecard?.track || facts?.track || null }
+    });
 
     const supportingKeys = Array.isArray(parsed.supporting_fact_keys) ? parsed.supporting_fact_keys : [];
     const traceMap = new Map(base.fact_trace.map(item => [item.key, item]));
@@ -171,7 +189,7 @@ system: 'Return valid JSON only. Deterministic scores and posture are immutable.
         ...modelAuditMetadata(),
         usage: payload.usage || null,
         stop_reason: payload.stop_reason || null,
-        completed_at: new Date().toISOString()
+        completed_at: completedAt
       }
     };
   } catch (error) {
