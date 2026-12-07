@@ -55,13 +55,17 @@ jobs:
         if: always()
         run: python3 scripts/pdf-visual-assurance.py
 
+      - name: Run failure and concurrency resilience checks
+        if: always()
+        run: node scripts/resilience-concurrency-assurance.js
+
       - name: Publish humanlike assurance summary
         if: always()
         run: |
           {
             echo "# Pre-UAT Humanlike Assurance"
             echo
-            for f in               artifacts/humanlike-assurance/browser-assurance.md               artifacts/humanlike-assurance/ai-stability.md               artifacts/humanlike-assurance/pdf-visual-assurance.md; do
+            for f in               artifacts/humanlike-assurance/browser-assurance.md               artifacts/humanlike-assurance/ai-stability.md               artifacts/humanlike-assurance/pdf-visual-assurance.md               artifacts/resilience-assurance/resilience-assurance.md; do
               if [ -f "$f" ]; then
                 cat "$f"
                 echo
@@ -76,6 +80,7 @@ jobs:
           name: justine-pre-uat-humanlike-assurance-${{ github.sha }}
           path: |
             artifacts/humanlike-assurance/
+            artifacts/resilience-assurance/
             artifacts/deep-system-assurance/deep-system-assurance.json
             artifacts/deep-system-assurance/sample-short-letter.pdf
             artifacts/deep-system-assurance/sample-multipage-letter.pdf
