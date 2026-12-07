@@ -15,6 +15,7 @@ const { retentionMetadata } = require('./lib/privacyGovernance');
 const { determineProductRoute } = require('./lib/productRouting');
 const { deadlineStatus, deadlineMessage } = require('./lib/intakeSafety');
 const { publicServiceRoute, publicServiceClientMessage } = require('./lib/publicServiceRouting');
+const { recordAiUsage, linkUsageToCase } = require('./lib/aiUsage');
 
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
@@ -137,6 +138,11 @@ async function saveIntakeCheckpoint({ caseId, token, facts = {}, events = [] }) 
       letter_status: 'not_drafted'
     }).select().single();
     if (error) throw error;
+    await linkUsageToCase(supabase, {
+      caseId: data.id,
+      correlationId: cleanFacts._usage_correlation_id || null,
+      clientReference: data.client_reference || null
+    });
     return {
       caseId: data.id,
       caseReference: data.client_reference || caseReference(data.id, data.created_at),
@@ -185,8 +191,17 @@ async function getActiveLLM() {
   return data?.setting_value || 'gemini';
 }
 
-async function classifyText(text = '') {
-  const governance = await classifyAndHydrateMatter({ narrative: text, existingFacts: { initial_query: text } });
+async function classifyText(text = '', usageContext = {}) {
+  const correlationId = usageContext.correlationId || crypto.randomUUID();
+  const governance = await classifyAndHydrateMatter({
+    narrative: text,
+    existingFacts: { initial_query: text, _usage_correlation_id: correlationId },
+    supabase,
+    caseId: usageContext.caseId || null,
+    clientReference: usageContext.clientReference || null,
+    correlationId,
+    purpose: 'classification_governance'
+  });
 
   if (governance.ok) {
     return {
@@ -223,6 +238,19 @@ Return: {"category":"Dismissed|Resigned|Discrimination|Advisory|UIF|Ambiguous","
       generationConfig: { responseMimeType: 'application/json' }
     });
     const result = await model.generateContent(prompt);
+    await recordAiUsage(supabase, {
+      provider: 'google',
+      model: 'gemini-3.8-flash',
+      purpose: 'classification_fallback',
+      usage: result.response.usageMetadata || {},
+      caseId: usageContext.caseId || null,
+      clientReference: usageContext.clientReference || null,
+      correlationId,
+      status: 'success',
+      providerRequestId: result.response.responseId || null,
+      completedAt: new Date().toISOString(),
+      metadata: { governance_ok: false }
+    });
     return { ...JSON.parse(result.response.text().replace(/```json/g, '').replace(/```/g, '').trim()), governance };
   } catch (error) {
     console.warn('Classification failed:', error.message);
@@ -510,13 +538,20 @@ exports.handler = async (event) => {
     }
 
     if (action === 'classify') {
-      const result = await classifyText(body.text || '');
+      const result = await classifyText(body.text || '', {
+        caseId: validUuid(body.caseId),
+        clientReference: body.clientReference || null,
+        correlationId: body.correlationId || crypto.randomUUID()
+      });
       return { statusCode: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(result) };
     }
 
     if (action === 'intake_turn') {
       const result = await processClientTurn({
         supabase,
+        caseId: validUuid(body.caseId || body.facts?._checkpoint_case_id),
+        clientReference: body.clientReference || body.facts?.client_reference || null,
+        correlationId: body.correlationId || body.facts?._usage_correlation_id || null,
         channel: body.channel || 'web',
         currentQuestion: body.currentQuestion || '',
         answer: body.answer || '',
@@ -577,7 +612,18 @@ exports.handler = async (event) => {
     if (action === 'evaluate') {
       const originalFacts = body.facts || {};
       const initialStory = dedupeStory(`${originalFacts.initial_query ? `${originalFacts.initial_query} ` : ''}${originalFacts.incident_description || ''}`.trim());
-      const governance = await classifyAndHydrateMatter({ narrative: initialStory, existingFacts: originalFacts });
+      const usageCorrelationId = originalFacts._usage_correlation_id || crypto.randomUUID();
+      originalFacts._usage_correlation_id = usageCorrelationId;
+      const evaluationCheckpointId = validUuid(originalFacts._checkpoint_case_id);
+      const governance = await classifyAndHydrateMatter({
+        narrative: initialStory,
+        existingFacts: originalFacts,
+        supabase,
+        caseId: evaluationCheckpointId,
+        clientReference: originalFacts.client_reference || null,
+        correlationId: usageCorrelationId,
+        purpose: 'evaluation_governance'
+      });
       const facts = mergeGovernanceFacts(originalFacts, governance);
       const fullStory = dedupeStory(`${facts.initial_query ? `${facts.initial_query} ` : ''}${facts.incident_description || ''}`.trim());
       const contextText = await searchLegalContext(buildLegalKeywords(facts, fullStory));
@@ -616,7 +662,11 @@ exports.handler = async (event) => {
       const determination = await explainDeterministicDetermination({
         facts,
         scorecard,
-        sourceLinks: facts.verified_legal_sources || facts.legal_source_links || []
+        sourceLinks: facts.verified_legal_sources || facts.legal_source_links || [],
+        supabase,
+        caseId: evaluationCheckpointId,
+        clientReference: facts.client_reference || null,
+        correlationId: usageCorrelationId
       });
       const preliminaryFacts = {
         ...buildCoreFacts(facts, fullStory, scorecard, contextText),
@@ -673,6 +723,12 @@ exports.handler = async (event) => {
         if (error) throw error;
         data = inserted;
       }
+
+      await linkUsageToCase(supabase, {
+        caseId: data.id,
+        correlationId: usageCorrelationId,
+        clientReference: data.client_reference || null
+      });
 
       let whatsapp = { linked: false, reason: 'not_web_intake' };
       if (facts.source === 'web' || facts.whatsapp_number) {

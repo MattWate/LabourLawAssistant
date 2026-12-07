@@ -206,6 +206,7 @@
     let caseSearchQuery = '';
     let paymentPollTimer = null;
     let paymentRenderTimer = null;
+    const aiUsageCache = {};
 
     db.auth.onAuthStateChange((event, session) => {
       currentToken = session?.access_token || null;
@@ -518,12 +519,20 @@
         metric('WP Eligible', s.wp, 'Effective WP path', "setQueueFilter('wp');setView('workstation')") +
         metric('High Merit', s.high, 'High priority', "setQueueFilter('high');setView('workstation')") +
         '</div>' +
+        '<div class="panel" id="ai-usage-overview" style="margin-top:14px"><div class="panel-title"><h3>AI Usage — Last 30 Days</h3><button class="btn ghost" onclick="loadAiUsageOverview(true)">Refresh Usage</button></div><div class="loader">Loading Claude/Gemini usage…</div></div>' +
         '<div class="panel" style="margin-top:14px"><div class="panel-title"><h3>Recent Matters</h3><button class="btn ghost" onclick="setView(\'workstation\')">Open Workstation</button></div><div class="case-list" style="padding:0;max-height:560px">' +
         (recent.length ? recent.map(c => caseCard(c)).join('') : '<div class="loader">No cases loaded.</div>') +
         '</div></div>';
+      setTimeout(() => loadAiUsageOverview(false), 0);
     }
 
-    function metric(label, value, note, action) {
+    function tokenNumber(v) {
+      return new Intl.NumberFormat('en-ZA').format(Number(v || 0));
+    }
+
+    function usd(v) {
+      const n = Number(v || 0);
+      return '
       return '<div class="metric" onclick="' + action + '"><div><div class="metric-label">' + esc(label) + '</div><div class="metric-note">' + esc(note) + '</div></div><div class="metric-value">' + value + '</div></div>';
     }
 
@@ -570,6 +579,7 @@
         '</section><aside class="right">' +
         (selected ? sideHtml(selected) : '') +
         '</aside></div>';
+      if (selected) setTimeout(() => loadAiUsage(selected.id), 0);
     }
 
     function chip(f, l) {
@@ -624,7 +634,748 @@
       const ed = effective(c);
       return '<div class="card"><div class="case-head"><div><h2>' + esc(f.client_name || c.client_name || 'Anonymous Client') + '</h2><div class="case-id"><strong>Reference: ' + esc(f.case_reference || c.case_reference || '—') + '</strong> · Internal ID: ' + esc(c.id) + ' · Updated ' + esc(date(c.updated_at)) + '</div></div><div class="mini-actions">' + paymentAction(c) + '<button class="btn warn" onclick="openOverrideModal()">Override Decision</button><button class="btn primary" onclick="openRequestInfoModal()">Request Info</button><button class="btn ghost" onclick="saveCaseFacts(\'' + c.id + '\')">Save Facts</button></div></div><div class="fact-grid">' +
         fact('Employer', f.employer_name) + fact('Client Email', f.client_email) + fact('WhatsApp', f.whatsapp_number || f.contact_info || c.contact_info) + fact('Incident Date', f.incident_date) + fact('Employment Status', f.employment_status) + fact('Incident Description', f.incident_description || c.issue_summary, true) +
-        '</div></div>' + determinationCard(f) + '<div class="card"><h3>Case Facts - Editable</h3>' + editableFacts(c) + '<div style="display:flex;justify-content:flex-end;gap:10px;margin-top:14px"><button class="btn danger" onclick="archiveCase(\'' + c.id + '\')">Archive</button><button class="btn primary" onclick="saveCaseFacts(\'' + c.id + '\')">Save Case Details</button></div></div><div class="card"><h3>Decision Control</h3><div class="decision-grid"><div class="decision"><h4>Justine / Original</h4>' + decisionSummary(f.justine_decision || f) + '</div><div class="decision"><h4>Effective Firm Decision</h4>' + decisionSummary(ed) + (f.admin_override?.reason ? '<div class="timeline-item" style="margin-top:12px"><strong>Override reason</strong>' + esc(f.admin_override.reason) + '</div>' : '') + '</div></div></div>' + letterCard(c);
+        '</div></div>' + determinationCard(f) + '<div class="card" id="ai-usage-card"><h3>AI Usage Audit</h3><div class="loader">Loading Claude/Gemini usage…</div></div><div class="card"><h3>Case Facts - Editable</h3>' + editableFacts(c) + '<div style="display:flex;justify-content:flex-end;gap:10px;margin-top:14px"><button class="btn danger" onclick="archiveCase(\'' + c.id + '\')">Archive</button><button class="btn primary" onclick="saveCaseFacts(\'' + c.id + '\')">Save Case Details</button></div></div><div class="card"><h3>Decision Control</h3><div class="decision-grid"><div class="decision"><h4>Justine / Original</h4>' + decisionSummary(f.justine_decision || f) + '</div><div class="decision"><h4>Effective Firm Decision</h4>' + decisionSummary(ed) + (f.admin_override?.reason ? '<div class="timeline-item" style="margin-top:12px"><strong>Override reason</strong>' + esc(f.admin_override.reason) + '</div>' : '') + '</div></div></div>' + letterCard(c);
+    }
+
+    function paymentAction(c) {
+      const f = facts(c);
+      const ed = effective(c);
+      if (c.payment_status === 'paid') return '<span class="badge green">' + (f.payment_verification_source === 'admin_override' ? 'Payment manually confirmed ' : 'Payment received ') + esc(date(c.paid_at || f.paid_at)) + '</span>';
+      if (c.status === 'awaiting_mandate_acceptance') return '<button class="btn ghost" disabled>Awaiting Mandate</button>';
+      if (c.status === 'awaiting_payment_consent') return '<button class="btn ghost" disabled>Awaiting Client Consent</button>';
+      if (c.payment_status === 'pending' || c.status === 'payment_pending') return '<button class="btn ghost" disabled>Payment Requested</button><button id="btn-manual-payment-' + c.id + '" class="btn warn" onclick="manualConfirmPayment(\'' + c.id + '\')">Confirm Payment Manually</button>';
+      const route = f.product_route || {};
+      if (!bool(ed.wp_eligible) || route.payment_allowed === false || (route.product_code && route.product_code !== 'WP_LETTER')) return '';
+      return '<button id="btn-payment-' + c.id + '" class="btn success" onclick="approveCaseForPayment(\'' + c.id + '\')">Approve & Request Payment</button>';
+    }
+
+    function fact(label, value, wide = false) {
+      return '<div class="fact ' + (wide ? 'wide' : '') + '"><span class="label">' + esc(label) + '</span><div class="value">' + esc(txt(value)) + '</div></div>';
+    }
+
+    function editableFacts(c) {
+      const f = facts(c);
+      const keys = ['client_name','client_email','whatsapp_number','contact_info','employer_name','addressee_name','addressee_position','employer_contact_details','incident_date','employment_status','dismissal_reason_type','contract_type','sector','hearing_held','proc_notice','proc_rep','proc_chair','proc_consultation','paid_suspension','constructive_dismissal','wants_letter','incident_description'];
+      return '<div class="edit-grid">' + keys.map(k => editField(k, f[k])).join('') + '</div>';
+    }
+
+    function editField(k, v) {
+      const labels = {
+        client_name:'Client Name',client_email:'Client Email',whatsapp_number:'WhatsApp Number',contact_info:'Legacy Contact',employer_name:'Employer Registered Name',addressee_name:'Addressee Name',addressee_position:'Addressee Position',employer_contact_details:'Employer Contact',incident_date:'Incident Date',employment_status:'Employment Status',dismissal_reason_type:'Dismissal Reason',contract_type:'Contract Type',sector:'Sector',
+        hearing_held:'Hearing Held?',proc_notice:'48h Notice Given?',proc_rep:'Representation Allowed?',proc_chair:'Independent Chair?',proc_consultation:'Consultation Held?',paid_suspension:'Paid Suspension?',constructive_dismissal:'Constructive Dismissal?',wants_letter:'Wants Letter?',incident_description:'Incident Description'
+      };
+      const bools = ['hearing_held','proc_notice','proc_rep','proc_chair','proc_consultation','paid_suspension','constructive_dismissal','wants_letter'];
+      const wide = k === 'incident_description';
+      if (bools.includes(k)) {
+        const selected = v === true ? 'true' : v === false ? 'false' : 'null';
+        return '<div class="block"><label>' + labels[k] + '</label><select class="select fact-input" data-key="' + k + '"><option value="null" ' + (selected === 'null' ? 'selected' : '') + '>Pending</option><option value="true" ' + (selected === 'true' ? 'selected' : '') + '>Yes</option><option value="false" ' + (selected === 'false' ? 'selected' : '') + '>No</option></select></div>';
+      }
+      if (wide) return '<div class="block wide"><label>' + labels[k] + '</label><textarea class="textarea fact-input" data-key="' + k + '">' + esc(txt(v, '')) + '</textarea></div>';
+      return '<div class="block"><label>' + labels[k] + '</label><input class="field fact-input" data-key="' + k + '" value="' + attr(txt(v, '')) + '"/></div>';
+    }
+
+    function determinationCard(f) {
+      const d = f.admin_determination || {};
+      if (!f.admin_determination) return '';
+      const time = d.time_bar || {};
+      const trace = Array.isArray(d.fact_trace) ? d.fact_trace : (Array.isArray(f.fact_trace) ? f.fact_trace : []);
+      const verified = Array.isArray(d.verified_references) ? d.verified_references : [];
+      const unverified = Array.isArray(d.unverified_references) ? d.unverified_references : [];
+      const issues = Array.isArray(d.claims_or_issues) ? d.claims_or_issues : [];
+      const uncertainties = Array.isArray(d.uncertainties) ? d.uncertainties : [];
+      const rows = trace.map(item => '<div class="timeline-item"><strong>' + esc(item.key) + ' · ' + (item.confirmed === false ? 'Claude inference / excluded' : 'Confirmed / usable') + '</strong>' + esc(txt(item.value)) + '</div>').join('');
+      const governanceWarning = f.governance_degraded === true
+        ? '<div class="timeline-item" style="margin-bottom:12px;border-left:4px solid #d97706"><strong>Governance degraded</strong>The Claude governance/extraction step did not complete successfully. The case continued using confirmed facts and deterministic scoring. VRS should review the fact provenance before relying on the determination.' + (f.governance_error ? '<br><span style="color:var(--muted)">Internal reason: ' + esc(txt(f.governance_error)) + '</span>' : '') + '</div>'
+        : '';
+      return '<div class="card"><h3>Determination</h3>' +
+        governanceWarning +
+        '<div class="badges" style="margin-bottom:12px"><span class="badge ' + meritClass(d.band || f.merit_band) + '">' + esc(d.band || f.merit_band || 'REVIEW') + '</span><span class="badge purple">' + esc(d.posture || f.wp_type || (f.wp_eligible ? 'WP ELIGIBLE' : 'NO WP')) + '</span><span class="badge blue">' + esc(time.label || 'Time bar unknown') + '</span>' + (f.governance_degraded === true ? '<span class="badge amber">Governance degraded</span>' : '') + (d.review_flag === false ? '' : '<span class="badge amber">Review</span>') + '</div>' +
+        '<div class="score-grid"><div class="score"><span>Substantive</span><strong>' + esc(txt(d.substantive_score ?? f.substantive_score)) + '</strong></div><div class="score"><span>Procedural</span><strong>' + esc(txt(d.procedural_score ?? f.procedural_score)) + '</strong></div></div>' +
+        '<div class="timeline"><div class="timeline-item"><strong>Forum</strong>' + esc(txt(d.forum || f.recommended_forum)) + '</div><div class="timeline-item"><strong>Claude explanation</strong>' + esc(txt(d.explanation, 'No Claude explanation recorded.')) + '</div><div class="timeline-item"><strong>Claims / issues</strong>' + esc(issues.length ? issues.join('; ') : '—') + '</div><div class="timeline-item"><strong>Uncertainties</strong>' + esc(uncertainties.length ? uncertainties.join('; ') : '—') + '</div></div>' +
+        '<h4 style="margin:16px 0 8px">Fact provenance</h4><div class="timeline">' + (rows || '<div class="timeline-item">No provenance recorded.</div>') + '</div>' +
+        '<h4 style="margin:16px 0 8px">References</h4><div class="timeline">' +
+          (verified.length ? verified.map(x => '<div class="timeline-item"><strong>Verified</strong><a href="' + attr(x.url) + '" target="_blank" rel="noopener">' + esc(x.label) + '</a></div>').join('') : '<div class="timeline-item"><strong>Verified</strong>No source-linked references recorded.</div>') +
+          (unverified.length ? unverified.map(x => '<div class="timeline-item"><strong>Unverified – excluded from Claude reasoning</strong>' + esc(x.label) + '</div>').join('') : '') +
+        '</div></div>';
+    }
+    function decisionSummary(d) {
+      return '<div class="badges" style="margin-bottom:12px"><span class="badge blue">' + esc(d.track || 'UNCLASSIFIED') + '</span><span class="badge ' + meritClass(d.merit_band) + '">' + esc(d.merit_band || d.overall_viability || 'REVIEW') + '</span>' + (bool(d.wp_eligible) ? '<span class="badge green">WP ELIGIBLE</span>' : '<span class="badge">WP N/A</span>') + '</div><div class="score-grid"><div class="score"><span>Substantive</span><strong>' + esc(txt(d.substantive_score)) + '</strong></div><div class="score"><span>Procedural</span><strong>' + esc(txt(d.procedural_score)) + '</strong></div></div><div class="timeline-item" style="margin-top:12px"><strong>Next step</strong>' + esc(txt(d.recommended_next_step || d.overall_viability, 'Review matter')) + '</div>';
+    }
+
+    function letterCard(c) {
+      const f = facts(c);
+      if (c.draft_letter) {
+        const sent = c.letter_status === 'sent';
+        const awaitingClient = c.letter_status === 'awaiting_client_approval';
+        const clientApproved = c.letter_status === 'client_approved';
+        const changesRequested = c.letter_status === 'client_changes_requested';
+        const generating = c.letter_status === 'generating';
+
+        let audit = f.wp_quality_gate_failed === true
+          ? '<div class="timeline" style="margin-top:12px"><div class="timeline-item"><strong>Automated QA requires VRS review</strong>' + esc(txt(f.wp_generation_error, 'Draft did not meet the automated QA floor.')) + '</div><div class="timeline-item"><strong>VRS action</strong>Edit the draft as required, then approve it with a recorded override reason. The normal client approval and final PDF preview gates still apply.</div></div>'
+          : '<p style="color:var(--muted);margin:12px 0 0">Review and edit the draft, save it, then approve it for client review.</p>';
+        if (sent) {
+          audit = '<div class="timeline" style="margin-top:12px"><div class="timeline-item"><strong>Released</strong>' + esc(date(f.letter_sent_at)) + '</div><div class="timeline-item"><strong>Recipient</strong>' + esc(txt(f.letter_sent_to)) + '</div><div class="timeline-item"><strong>Client approved</strong>' + esc(date(f.client_letter_approved_at)) + '</div><div class="timeline-item"><strong>Resend ID</strong>' + esc(txt(f.resend_message_id)) + '</div></div>';
+        } else if (awaitingClient) {
+          audit = '<div class="timeline" style="margin-top:12px"><div class="timeline-item"><strong>VRS approved</strong>' + esc(date(f.letter_approved_at)) + ' by ' + esc(txt(f.letter_approved_by)) + '</div><div class="timeline-item"><strong>Client review</strong>Waiting for client approval · link expires ' + esc(date(f.client_review_expires_at)) + '</div></div>';
+        } else if (clientApproved) {
+          const previewCurrent = f.final_release_preview_hash && f.final_release_preview_hash === f.client_letter_approved_hash;
+          audit = '<div class="timeline" style="margin-top:12px"><div class="timeline-item"><strong>Client approved</strong>' + esc(date(f.client_letter_approved_at)) + '</div><div class="timeline-item"><strong>Final PDF preview</strong>' + (previewCurrent ? 'Previewed ' + esc(date(f.final_release_previewed_at)) + ' · ' + esc(txt(f.final_release_preview_filename)) : 'Required before release') + '</div><div class="timeline-item"><strong>Release status</strong>' + (previewCurrent ? 'Exact approved PDF has been previewed and is ready to send.' : 'Preview the exact approved PDF before release.') + '</div></div>';
+        } else if (changesRequested) {
+          audit = '<div class="timeline" style="margin-top:12px"><div class="timeline-item"><strong>Client requested changes</strong>' + esc(txt(f.client_requested_changes)) + '</div><div class="timeline-item"><strong>Revision</strong>The revised draft will return here for VRS review before the client is asked to approve it again.</div></div>';
+        } else if (generating && f.client_requested_changes) {
+          audit = '<div class="timeline-item" style="margin-top:12px"><strong>Preparing client revision</strong>' + esc(txt(f.client_requested_changes)) + '</div>';
+        }
+
+        let buttons;
+        if (sent) {
+          buttons = '<button class="btn ghost" disabled>Letter Released</button>';
+        } else if (clientApproved) {
+          const previewCurrent = f.final_release_preview_hash && f.final_release_preview_hash === f.client_letter_approved_hash;
+          buttons = '<button id="btn-save-' + c.id + '" class="btn ghost" onclick="manageLetter(\'' + c.id + '\',\'save\')">Save Revised Draft</button><button id="btn-preview-' + c.id + '" class="btn warn" onclick="manageLetter(\'' + c.id + '\',\'preview\')">Preview Final PDF</button><button id="btn-send-' + c.id + '" class="btn success" ' + (previewCurrent ? '' : 'disabled') + ' onclick="manageLetter(\'' + c.id + '\',\'send\')">Release & Send PDF</button>';
+        } else if (awaitingClient) {
+          buttons = '<button id="btn-save-' + c.id + '" class="btn ghost" onclick="manageLetter(\'' + c.id + '\',\'save\')">Edit / Withdraw Review</button><button id="btn-approve-' + c.id + '" class="btn ghost" onclick="manageLetter(\'' + c.id + '\',\'approve\')">Issue New 12-hour Review Link</button><button class="btn success" disabled>Awaiting Client Approval</button>';
+        } else if (changesRequested || generating) {
+          buttons = '<button class="btn ghost" disabled>Preparing Revised Draft…</button>';
+        } else {
+          buttons = '<button id="btn-save-' + c.id + '" class="btn ghost" onclick="manageLetter(\'' + c.id + '\',\'save\')">Save Draft</button><button id="btn-approve-' + c.id + '" class="btn success" onclick="manageLetter(\'' + c.id + '\',\'approve\')">Approve & Send to Client</button>';
+        }
+
+        const editorLocked = sent || awaitingClient || changesRequested || generating;
+        const editorInput = clientApproved ? ' oninput="markApprovedLetterEdited(\'' + c.id + '\')"' : '';
+        const qa = f.wp_supervisory_assessment || {};
+        const qaScore = qa.drafting_quality_score !== undefined ? Number(qa.drafting_quality_score).toFixed(1) + '/10' : '—';
+        const qaBadge = Number(qa.drafting_quality_score || 0) >= Number(qa.quality_floor || 7.5) ? 'green' : 'red';
+        const clientBadge = awaitingClient ? '<span class="badge amber">Awaiting client approval</span>' : clientApproved ? '<span class="badge green">Client approved</span>' : changesRequested ? '<span class="badge amber">Client changes requested</span>' : '';
+        return '<div class="card"><h3>Drafted Letter</h3><div class="badges" style="margin-bottom:12px"><span class="badge ' + qaBadge + '">Drafting QA: ' + esc(qaScore) + '</span>' + (qa.redraft_performed ? '<span class="badge amber">Auto-redrafted</span>' : '') + clientBadge + '</div><textarea id="letter-editor" class="letter" ' + (editorLocked ? 'readonly' : '') + editorInput + '>' + esc(c.draft_letter) + '</textarea>' + audit + '<div id="letter-action-note-' + c.id + '" style="margin-top:10px;color:var(--muted);font-size:.86rem"></div><div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px;flex-wrap:wrap">' + buttons + '</div></div>';
+      }
+      if (f.wants_letter) { const paid = c.payment_status === 'paid' && (c.wp_generation_unlocked === true || f.wp_generation_unlocked === true); return '<div class="card"><h3>Letter Action</h3><p style="color:var(--muted);line-height:1.5">' + (paid ? 'Payment is confirmed. Save corrected facts, then start the controlled draft.' : 'Drafting is locked until PayFast confirms payment.') + '</p><button id="btn-generate-' + c.id + '" class="btn warn" ' + (paid ? '' : 'disabled') + ' onclick="generateDraft(\'' + c.id + '\')">' + (paid ? 'Generate Draft Letter' : 'Awaiting Confirmed Payment') + '</button></div>'; }
+      return '<div class="card"><h3>Letter Action</h3><p style="color:var(--muted)">No letter requested at this stage.</p></div>';
+    }
+
+    function sideHtml(c) {
+      const f = facts(c);
+      const ed = effective(c);
+      const questions = f.client_questions || [];
+      const legal = ed.legal_basis || f.legal_basis || [];
+      return '<div class="card"><h3>Delivery Status</h3><div class="badges" style="margin-top:12px">' + statusBadge(statusOf(c)) + '<span class="badge ' + (c.payment_status === 'paid' ? 'green' : c.payment_status === 'pending' ? 'amber' : 'blue') + '">Payment: ' + esc(c.payment_status || 'not requested') + '</span><span class="badge blue">' + esc(c.letter_status || 'no letter') + '</span>' + (ed.source ? '<span class="badge purple">' + esc(ed.source) + '</span>' : '') + '</div><div class="timeline"><div class="timeline-item"><strong>Created</strong>' + esc(date(c.created_at)) + '</div><div class="timeline-item"><strong>Updated</strong>' + esc(date(c.updated_at)) + '</div><div class="timeline-item"><strong>Recommended forum</strong>' + esc(txt(f.recommended_forum)) + '</div></div>' + (c.payment_status === 'paid' ? paymentDetailHtml(c) : '') + '</div>' + paymentResolutionCard(c) + '<div class="card"><h3>Client Questions</h3><div class="timeline">' + (questions.length ? questions.map(q => '<div class="timeline-item"><strong>' + esc(q.status || 'pending') + ' · ' + esc(q.channel || 'manual') + '</strong>' + esc(q.question || '') + (q.answer ? '<br><em>Answer: ' + esc(q.answer) + '</em>' : '') + '</div>').join('') : '<div class="timeline-item"><strong>No pending questions</strong>Use Request Info when facts are missing.</div>') + '</div></div><div class="card"><h3>Legal Basis</h3><div class="timeline">' + (legal.length ? legal.map(x => '<div class="timeline-item">' + esc(x) + '</div>').join('') : '<div class="timeline-item">No legal basis recorded.</div>') + '</div></div><div class="card"><h3>Raw case_facts</h3><pre class="raw">' + esc(JSON.stringify(f, null, 2)) + '</pre></div>';
+    }
+
+    function paymentResolutionCard(c) {
+      if (c.payment_status !== 'paid') return '';
+      const f = facts(c);
+      const current = f.payment_resolution || {};
+      const currentText = current.resolution ? current.resolution.replace(/_/g, ' ') + ' · ' + date(current.recorded_at) : 'No refund or credit action recorded.';
+      return '<div class="card"><h3>Refund / Credit Route</h3><p style="color:var(--muted);line-height:1.5">Use this only when VRS declines to release a paid letter or resolves the paid service by refund or credit. This records the operational action; it does not move money automatically.</p><div class="timeline-item"><strong>Current status</strong>' + esc(currentText) + '</div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn warn" onclick="recordPaymentResolution(\'' + c.id + '\',\'refund_required\')">Refund Required</button><button class="btn ghost" onclick="recordPaymentResolution(\'' + c.id + '\',\'refund_processed\')">Refund Processed</button><button class="btn ghost" onclick="recordPaymentResolution(\'' + c.id + '\',\'credit_offered\')">Credit Offered</button><button class="btn ghost" onclick="recordPaymentResolution(\'' + c.id + '\',\'credit_issued\')">Credit Issued</button></div></div>';
+    }
+
+    async function recordPaymentResolution(id, resolution) {
+      const note = window.prompt('Optional note for this refund/credit action:', '') || '';
+      if (!window.confirm('Record ' + resolution.replace(/_/g, ' ') + ' for this paid case?')) return;
+      try {
+        const res = await authFetch('/.netlify/functions/manage_payment_resolution', {
+          method: 'POST',
+          headers: headers(),
+          body: JSON.stringify({ caseId: id, resolution, note })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Could not record refund/credit action.');
+        toast('Payment resolution recorded.');
+        await fetchCases();
+      } catch (e) {
+        toast(e.message || 'Could not record refund/credit action.');
+      }
+    }
+    async function manualConfirmPayment(id) {
+      const c = casesData.find(row => row.id === id);
+      if (!c || c.payment_status !== 'pending') { toast('This case no longer has a pending payment. Refresh the case.'); return; }
+      const reason = prompt('Confirm payment ONLY after checking the successful transaction in PayFast. Enter a reason:', 'PayFast ITN delayed; transaction checked in merchant dashboard');
+      if (reason === null) return;
+      if (reason.trim().length < 5) { toast('Please provide a reason of at least 5 characters.'); return; }
+      if (!confirm('I have independently checked that the correct payment was received for this case. Unlock drafting now?')) return;
+      const button = $('btn-manual-payment-' + id);
+      if (button) { button.disabled = true; button.textContent = 'Confirming...'; }
+      try {
+        const res = await authFetch('/.netlify/functions/manual_confirm_payment', {
+          method: 'POST', headers: headers(), body: JSON.stringify({caseId:id, reason:reason.trim(), confirmed:true})
+        });
+        const result = await res.json();
+        if (!res.ok) throw new Error(result.error || 'Payment confirmation failed');
+        await fetchCases();
+        toast(result.warning || result.message || 'Payment confirmation recorded.');
+      } catch(error) {
+        toast(error.message || 'Could not confirm payment');
+        if (button) { button.disabled = false; button.textContent = 'Confirm Payment Manually'; }
+      }
+    }
+
+    async function approveCaseForPayment(id) {
+      const c = casesData.find(x => x.id === id);
+      if (!c) return toast('Case not found.');
+      const f = facts(c);
+      if (!confirm('Approve this case and send the client a PayFast payment request?')) return;
+      const btn = $('btn-payment-' + id);
+      if (btn) { btn.disabled = true; btn.textContent = 'Creating Payment...'; }
+      try {
+        await saveCaseFacts(id, false);
+        const res = await authFetch('/.netlify/functions/approve_case_for_payment', {
+          method: 'POST',
+          headers: headers(),
+          body: JSON.stringify({ caseId: id })
+        });
+        let result = {};
+        try { result = await res.json(); } catch (e) {}
+        if (!res.ok) throw new Error(result.error || 'Could not approve case for payment.');
+        if (result.mandate_required) {
+          toast(result.message || 'The VRS mandate has been sent to the client. Ask them to reply YES, then request payment again.');
+          await fetchCases();
+          return;
+        }
+        if (result.consent_required) {
+          toast(result.message || 'Pre-payment consent has been requested from the client. Ask them to reply YES, then request payment again.');
+          await fetchCases();
+          return;
+        }
+        const channel = result.whatsapp_mode === 'template' ? 'WhatsApp template' : result.whatsapp_sent ? 'WhatsApp message' : 'payment link';
+        toast('Case approved. The ' + channel + ' was created successfully.');
+        await fetchCases();
+      } catch (e) {
+        toast(e.message || 'Payment approval failed.');
+        if (btn) { btn.disabled = false; btn.textContent = 'Approve & Request Payment'; }
+      }
+    }
+
+    async function updateCase(payload) {
+      const res = await authFetch('/.netlify/functions/update_case', { method: 'POST', headers: headers(), body: JSON.stringify(payload) });
+      if (!res.ok) {
+        let message = 'Update failed.';
+        try { message = (await res.json()).error || message; } catch(e) {}
+        throw new Error(message);
+      }
+      return res.json();
+    }
+
+    async function saveCaseFacts(id, refresh = true) {
+      const c = casesData.find(x => x.id === id);
+      if (!c) return;
+      const f = { ...(c.case_facts || {}) };
+      document.querySelectorAll('.fact-input').forEach(el => {
+        const k = el.dataset.key;
+        if (!k) return;
+        let v = el.value;
+        if (el.tagName === 'SELECT') v = v === 'true' ? true : v === 'false' ? false : null;
+        else v = v.trim() === '' ? null : v;
+        f[k] = v;
+      });
+      await updateCase({ id, case_facts: f, client_name: f.client_name, contact_info: f.whatsapp_number || f.client_email || f.contact_info || null, issue_summary: f.incident_description });
+      if (refresh) {
+        toast('Case facts saved.');
+        await fetchCases();
+      }
+    }
+
+    function openNewCaseModal() { openModal('new-case-modal'); }
+
+    function openRequestInfoModal() {
+      if (!selectedCaseId) return toast('Select a case first.');
+      openModal('request-info-modal');
+    }
+
+    function openOverrideModal() {
+      const c = casesData.find(x => x.id === selectedCaseId);
+      if (!c) return toast('Select a case first.');
+      const ed = effective(c);
+      $('ov-track').value = ed.track || 'MANUAL_REVIEW';
+      $('ov-merit').value = ed.merit_band || 'REQUIRES REVIEW';
+      $('ov-wp').value = bool(ed.wp_eligible) ? 'true' : 'false';
+      $('ov-wp-type').value = ed.wp_type || 'N/A';
+      $('ov-next-step').value = ed.recommended_next_step || '';
+      $('ov-reason').value = facts(c).admin_override?.reason || '';
+      openModal('override-modal');
+    }
+
+    async function saveDecisionOverride() {
+      const c = casesData.find(x => x.id === selectedCaseId);
+      if (!c) return;
+      const f = { ...(c.case_facts || {}) };
+      if (!f.justine_decision) {
+        f.justine_decision = {
+          track: f.track,
+          merit_band: f.merit_band,
+          wp_eligible: f.wp_eligible,
+          wp_type: f.wp_type,
+          recommended_next_step: f.recommended_next_step,
+          substantive_score: f.substantive_score,
+          procedural_score: f.procedural_score,
+          legal_basis: f.legal_basis || [],
+          captured_at: new Date().toISOString()
+        };
+      }
+      const override = {
+        overridden: true,
+        overridden_at: new Date().toISOString(),
+        track: $('ov-track').value,
+        merit_band: $('ov-merit').value,
+        wp_eligible: $('ov-wp').value === 'true',
+        wp_type: $('ov-wp-type').value,
+        recommended_next_step: $('ov-next-step').value,
+        reason: $('ov-reason').value
+      };
+      f.admin_override = override;
+      f.effective_decision = { source: 'admin_override', ...override };
+      f.track = override.track;
+      f.merit_band = override.merit_band;
+      f.wp_eligible = override.wp_eligible;
+      f.wp_type = override.wp_type;
+      f.recommended_next_step = override.recommended_next_step;
+      f.attorney_review_flag = true;
+      await updateCase({ id: c.id, case_facts: f, status: 'requires_attorney' });
+      closeModal('override-modal');
+      toast('Decision override saved.');
+      await fetchCases();
+    }
+
+    async function saveInfoRequest() {
+      const c = casesData.find(x => x.id === selectedCaseId);
+      if (!c) return toast('Select a case first.');
+      const question = $('q-text').value.trim();
+      if (!question) return toast('Add a question first.');
+      const channel = $('q-channel').value;
+      const answerType = $('q-type').value;
+      const btn = $('q-submit');
+      if (btn) { btn.disabled = true; btn.textContent = (channel === 'whatsapp' || channel === 'email') ? 'Sending…' : 'Saving…'; }
+
+      try {
+        const res = await authFetch('/.netlify/functions/request_case_info', {
+          method: 'POST',
+          headers: headers(),
+          body: JSON.stringify({ caseId: c.id, question, channel, answer_type: answerType })
+        });
+        let result = {};
+        try { result = await res.json(); } catch (e) {}
+        if (!res.ok) throw new Error(result.error || 'Could not send the information request.');
+
+        $('q-text').value = '';
+        closeModal('request-info-modal');
+        if (result.delivery?.sent && channel === 'whatsapp') toast('Question sent to client via WhatsApp.');
+        else if (result.delivery?.sent && channel === 'email') toast('Question sent to client by email.');
+        else toast('Client information request recorded.');
+        await fetchCases();
+      } catch (e) {
+        toast(e.message || 'Could not send the information request.');
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Send / Record Request'; }
+      }
+    }
+
+    async function createManualCase() {
+      const btn = $('create-case-btn');
+      btn.disabled = true;
+      btn.textContent = 'Creating...';
+      try {
+        const res = await authFetch('/.netlify/functions/create_case', { method: 'POST', headers: headers() });
+        if (!res.ok) throw new Error('Could not create base case.');
+        const created = await res.json();
+        const id = created.case.id;
+        const wants = $('new-wants-letter').value === 'true';
+        const wp = $('new-wp').value === 'true';
+        const review = $('new-attorney-review').value === 'true';
+        const f = {
+          client_name: $('new-client-name').value || 'New Manual Client',
+          client_email: $('new-client-email').value || '',
+          whatsapp_number: $('new-whatsapp-number').value || '',
+          contact_info: $('new-whatsapp-number').value || $('new-client-email').value || '',
+          source: $('new-source').value,
+          urgency: $('new-urgency').value,
+          employer_name: $('new-employer-name').value || '',
+          employer_contact_details: $('new-employer-contact').value || '',
+          employment_status: $('new-employment-status').value || '',
+          incident_date: $('new-incident-date').value || '',
+          dismissal_reason_type: $('new-dismissal-reason').value || '',
+          incident_description: $('new-incident-description').value || '',
+          wants_letter: wants,
+          track: $('new-track').value,
+          merit_band: $('new-merit').value,
+          wp_eligible: wp,
+          wp_type: wp ? 'FULL' : 'N/A',
+          attorney_review_flag: review,
+          recommended_next_step: $('new-next-step').value || 'Attorney to review and confirm next action',
+          substantive_score: 0,
+          procedural_score: 0
+        };
+        f.admin_override = {
+          overridden: true,
+          overridden_at: new Date().toISOString(),
+          track: f.track,
+          merit_band: f.merit_band,
+          wp_eligible: f.wp_eligible,
+          wp_type: f.wp_type,
+          recommended_next_step: f.recommended_next_step,
+          reason: 'Manual case created by admin.'
+        };
+        f.effective_decision = { source: 'manual_admin_creation', ...f.admin_override };
+        await updateCase({
+          id,
+          case_facts: f,
+          client_name: f.client_name,
+          issue_summary: f.incident_description || 'Manual case created by admin.',
+          status: review ? 'requires_attorney' : 'manual_case',
+          letter_status: wants ? 'needs_drafting' : 'not_drafted'
+        });
+        selectedCaseId = id;
+        closeModal('new-case-modal');
+        currentQueueFilter = 'all';
+        currentView = 'workstation';
+        toast('Manual case created.');
+        await fetchCases();
+      } catch (e) {
+        toast(e.message || 'Could not create case.');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Create Case';
+      }
+    }
+
+    function setLetterActionBusy(id, busy, action = '') {
+      const ids = ['btn-save-' + id, 'btn-approve-' + id, 'btn-preview-' + id, 'btn-send-' + id];
+      ids.forEach(buttonId => {
+        const button = $(buttonId);
+        if (button) button.disabled = busy;
+      });
+      const active = action === 'approve' ? $('btn-approve-' + id) : action === 'preview' ? $('btn-preview-' + id) : action === 'send' ? $('btn-send-' + id) : $('btn-save-' + id);
+      if (busy && active) active.textContent = action === 'send' ? 'Sending…' : action === 'preview' ? 'Generating Preview…' : action === 'approve' ? 'Approving…' : 'Saving…';
+    }
+
+    function markApprovedLetterEdited(id) {
+      const send = $('btn-send-' + id);
+      const preview = $('btn-preview-' + id);
+      const save = $('btn-save-' + id);
+      const note = $('letter-action-note-' + id);
+      if (send) {
+        send.disabled = true;
+        send.textContent = 'Reapproval Required';
+      }
+      if (preview) preview.disabled = true;
+      if (save) save.textContent = 'Save Revised Draft';
+      if (note) note.textContent = 'This approved letter has been edited. Save the revised draft, then approve the new version before release.';
+    }
+
+    async function manageLetter(id, action) {
+      const editor = $('letter-editor');
+      const draft = editor ? editor.value.trim() : '';
+      if (!draft) return toast('The letter is empty.');
+      const currentCase = casesData.find(row => row.id === id);
+      const currentFacts = currentCase?.case_facts || {};
+      let qaOverrideReason = '';
+      if (action === 'approve' && currentFacts.wp_quality_gate_failed === true) {
+        qaOverrideReason = window.prompt(
+          'This draft failed automated QA. Review/edit the draft, then record why VRS is overriding the automated gate:',
+          currentFacts.wp_quality_gate_override_reason || ''
+        ) || '';
+        if (qaOverrideReason.trim().length < 5) return toast('A QA override reason is required before approval.');
+      }
+      if (action === 'approve' && !confirm('Approve this exact version and send the client a private 12-hour review link?')) return;
+      if (action === 'send' && !confirm('Release and email the client-approved PDF to the employer now? This action cannot be undone.')) return;
+
+      setLetterActionBusy(id, true, action);
+      try {
+        const res = await authFetch('/.netlify/functions/manage_letter_release', { method:'POST', headers:headers(), body:JSON.stringify({ caseId:id, action, draft_letter:draft, qa_override_reason:qaOverrideReason.trim() }) });
+        let result={}; try { result=await res.json(); } catch(e) {}
+        if (!res.ok) throw new Error(result.error || 'Letter action failed.');
+        if (action === 'save') toast('Revised draft saved. This version now requires approval before release.');
+        if (action === 'approve') toast(result.client_review_sent ? 'Letter approved. Client review link sent.' : 'Letter approved for client review.');
+        if (action === 'preview') {
+          if (!result.pdf_base64) throw new Error('Preview PDF was not returned.');
+          const binary = atob(result.pdf_base64);
+          const bytes = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+          const blob = new Blob([bytes], { type: result.content_type || 'application/pdf' });
+          const url = URL.createObjectURL(blob);
+          const previewWindow = window.open(url, '_blank', 'noopener');
+          if (!previewWindow) toast('Preview generated. Allow pop-ups to view the PDF.');
+          else toast('Final client-approved PDF preview opened.');
+          setTimeout(() => URL.revokeObjectURL(url), 120000);
+        }
+        if (action === 'send') toast('Letter sent to ' + (result.sent_to || 'the employer') + '.');
+        await fetchCases();
+      } catch(e) {
+        toast(e.message || 'Letter action failed.');
+        await fetchCases();
+      }
+    }
+
+    function sleep(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+
+    async function pollDraftGeneration(id, options = {}) {
+      const timeoutMs = options.timeoutMs || 180000;
+      const intervalMs = options.intervalMs || 4000;
+      const started = Date.now();
+
+      while (Date.now() - started < timeoutMs) {
+        await sleep(intervalMs);
+        const res = await authFetch('/.netlify/functions/get_cases', { headers: headers() });
+        if (!res.ok) throw new Error('Could not refresh drafting status.');
+        const freshCases = await res.json();
+        const current = freshCases.find(c => c.id === id);
+        if (!current) throw new Error('Case could not be found while checking the draft.');
+
+        casesData = freshCases;
+
+        if (current.draft_letter && !['generating', 'generation_failed'].includes(current.letter_status)) {
+          selectedCaseId = id;
+          render();
+          toast('Draft ready for review.');
+          return current;
+        }
+
+        if (current.letter_status === 'generation_failed') {
+          selectedCaseId = id;
+          render();
+          const details = current.case_facts?.wp_generation_error;
+          throw new Error(details ? 'Draft generation failed: ' + details : 'Draft generation failed. Please try again.');
+        }
+
+        if (selectedCaseId === id) {
+          const btn = $('btn-generate-' + id);
+          if (btn) {
+            btn.disabled = true;
+            btn.textContent = 'Generating letter…';
+          }
+        }
+      }
+
+      await fetchCases();
+      throw new Error('The draft is still being generated. The case has been refreshed; please check again shortly.');
+    }
+
+    async function generateDraft(id) {
+      const btn = $('btn-generate-' + id);
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Starting…';
+      }
+      try {
+        const res = await authFetch('/.netlify/functions/generate_letter', { method: 'POST', headers: headers(), body: JSON.stringify({ caseId: id }) });
+        let result = {}; try { result = await res.json(); } catch (e) {}
+
+        if (!res.ok) {
+          if (res.status === 409 && /generating/i.test(result.error || '')) {
+            toast('This letter is already being generated. I’ll keep checking for the completed draft.');
+          } else {
+            throw new Error(result.error || 'Draft generation failed.');
+          }
+        } else {
+          toast('Draft generation started. You can stay on this page while I prepare it.');
+        }
+
+        await fetchCases();
+        const activeBtn = $('btn-generate-' + id);
+        if (activeBtn) {
+          activeBtn.disabled = true;
+          activeBtn.textContent = 'Generating letter…';
+        }
+        await pollDraftGeneration(id);
+      } catch (e) {
+        toast(e.message || 'Draft generation failed.');
+        await fetchCases();
+      }
+    }
+
+    async function archiveCase(id) {
+      if (!confirm('Archive this case?')) return;
+      await updateCase({ id, status: 'archived' });
+      toast('Case archived.');
+      await fetchCases();
+    }
+
+    function openModal(id) { $(id).classList.add('open'); }
+    function closeModal(id) { $(id).classList.remove('open'); }
+
+    function toast(message) {
+      const el = $('toast');
+      el.textContent = message;
+      el.classList.add('show');
+      clearTimeout(window.__toast);
+      window.__toast = setTimeout(() => el.classList.remove('show'), 3200);
+    }
+
+    function $(id) { return document.getElementById(id); }
+    function esc(v) { return String(v ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#039;'); }
+    function attr(v) { return esc(v).replace(/`/g,'&#096;'); }
+  </script>
+</body>
+</html> + n.toFixed(n < 1 ? 4 : 2);
+    }
+
+    function aiUsageSummaryHtml(data, includeEvents = false) {
+      const s = data?.summary || {};
+      const providers = s.by_provider || {};
+      const providerRows = Object.entries(providers).map(([provider, x]) =>
+        '<div class="timeline-item"><strong>' + esc(provider === 'anthropic' ? 'Claude / Anthropic' : provider === 'google' ? 'Gemini / Google' : provider) +
+        '</strong>' + tokenNumber(x.calls) + ' calls · ' + tokenNumber(x.input_tokens) + ' input · ' +
+        tokenNumber(x.output_tokens) + ' output · ' + tokenNumber(x.total_tokens) + ' total · ' + usd(x.estimated_cost_usd) + '</div>'
+      ).join('');
+
+      const topEvents = includeEvents ? (data.events || []).slice(0, 12).map(e =>
+        '<div class="timeline-item"><strong>' + esc(e.purpose) + ' · ' + esc(e.provider) + ' · ' + esc(e.model) + '</strong>' +
+        tokenNumber(e.input_tokens) + ' in / ' + tokenNumber(e.output_tokens) + ' out' +
+        (Number(e.cache_read_input_tokens) ? ' · ' + tokenNumber(e.cache_read_input_tokens) + ' cached' : '') +
+        (Number(e.thinking_tokens) ? ' · ' + tokenNumber(e.thinking_tokens) + ' thinking' : '') +
+        ' · ' + usd(e.estimated_cost_usd) + ' · ' + esc(date(e.created_at)) + '</div>'
+      ).join('') : '';
+
+      return '<div class="score-grid">' +
+        '<div class="score"><span>AI calls</span><strong>' + tokenNumber(s.calls) + '</strong></div>' +
+        '<div class="score"><span>Total tokens</span><strong>' + tokenNumber(s.total_tokens) + '</strong></div>' +
+        '<div class="score"><span>Input</span><strong>' + tokenNumber(s.input_tokens) + '</strong></div>' +
+        '<div class="score"><span>Output</span><strong>' + tokenNumber(s.output_tokens) + '</strong></div>' +
+        '</div><div class="timeline">' + providerRows + '</div>' +
+        '<div style="margin-top:12px;color:var(--muted)"><strong>Estimated provider cost:</strong> ' + usd(s.estimated_cost_usd) +
+        ' <span style="font-size:.78rem">(pricing snapshot stored with each call)</span></div>' +
+        (includeEvents ? '<details style="margin-top:14px"><summary style="cursor:pointer;font-weight:800;color:var(--vrs-blue)">Recent AI calls</summary><div class="timeline">' + topEvents + '</div></details>' : '');
+    }
+
+    async function loadAiUsage(caseId, force = false) {
+      const card = $('ai-usage-card');
+      if (!card || !caseId) return;
+      try {
+        if (!force && aiUsageCache[caseId]) {
+          card.innerHTML = '<h3>AI Usage Audit</h3>' + aiUsageSummaryHtml(aiUsageCache[caseId], true);
+          return;
+        }
+        const res = await authFetch('/.netlify/functions/get_ai_usage?caseId=' + encodeURIComponent(caseId) + '&days=3650&limit=500');
+        if (!res.ok) throw new Error('Usage ledger not available yet');
+        const data = await res.json();
+        aiUsageCache[caseId] = data;
+        if ($('ai-usage-card')) $('ai-usage-card').innerHTML = '<h3>AI Usage Audit</h3>' + aiUsageSummaryHtml(data, true);
+      } catch (e) {
+        if ($('ai-usage-card')) $('ai-usage-card').innerHTML = '<h3>AI Usage Audit</h3><p>Usage audit is unavailable. If this is a new deployment, run <code>supabase/ai_usage_events.sql</code> first.</p>';
+      }
+    }
+
+    async function loadAiUsageOverview(force = false) {
+      const card = $('ai-usage-overview');
+      if (!card) return;
+      try {
+        if (!force && aiUsageCache.__overview) {
+          card.innerHTML = '<div class="panel-title"><h3>AI Usage — Last 30 Days</h3><button class="btn ghost" onclick="loadAiUsageOverview(true)">Refresh Usage</button></div>' + aiUsageSummaryHtml(aiUsageCache.__overview, false);
+          return;
+        }
+        const res = await authFetch('/.netlify/functions/get_ai_usage?days=30&limit=1000');
+        if (!res.ok) throw new Error('Usage ledger not available');
+        const data = await res.json();
+        aiUsageCache.__overview = data;
+        if ($('ai-usage-overview')) $('ai-usage-overview').innerHTML =
+          '<div class="panel-title"><h3>AI Usage — Last 30 Days</h3><button class="btn ghost" onclick="loadAiUsageOverview(true)">Refresh Usage</button></div>' + aiUsageSummaryHtml(data, false);
+      } catch (e) {
+        if ($('ai-usage-overview')) $('ai-usage-overview').innerHTML =
+          '<div class="panel-title"><h3>AI Usage — Last 30 Days</h3></div><p>Usage audit is unavailable until the AI usage ledger migration is applied.</p>';
+      }
+    }
+
+    function metric(label, value, note, action) {
+      return '<div class="metric" onclick="' + action + '"><div><div class="metric-label">' + esc(label) + '</div><div class="metric-note">' + esc(note) + '</div></div><div class="metric-value">' + value + '</div></div>';
+    }
+
+    function shortcut(title, desc, action) {
+      return '<button class="shortcut" onclick="' + action + '"><strong>' + esc(title) + '</strong><span>' + esc(desc) + '</span></button>';
+    }
+
+    function filteredCases() {
+      const search = String(caseSearchQuery || '').toLowerCase().trim();
+      return casesData.filter(c => {
+        const f = facts(c);
+        const ed = effective(c);
+        if (currentQueueFilter === 'active' && c.status === 'archived') return false;
+        if (currentQueueFilter === 'review' && statusOf(c) !== 'attorney_review') return false;
+        if (currentQueueFilter === 'info' && statusOf(c) !== 'needs_info') return false;
+        if (currentQueueFilter === 'payment' && statusOf(c) !== 'payment_pending') return false;
+        if (currentQueueFilter === 'paid' && statusOf(c) !== 'paid_ready_for_drafting') return false;
+        if (currentQueueFilter === 'drafting' && !['needs_drafting','drafting_in_progress'].includes(statusOf(c))) return false;
+        if (currentQueueFilter === 'pending' && c.letter_status !== 'pending_review') return false;
+        if (currentQueueFilter === 'approved' && c.letter_status !== 'approved') return false;
+        if (currentQueueFilter === 'wp' && !bool(ed.wp_eligible)) return false;
+        if (currentQueueFilter === 'high' && !['HIGH','MEDIUM-HIGH'].includes(String(ed.merit_band || '').toUpperCase())) return false;
+        if (!search) return true;
+        return [c.client_reference,f.case_reference,c.case_reference,c.id,f.client_name,c.client_name,f.contact_info,c.contact_info,f.employer_name,f.employer_contact_details,f.incident_description,c.issue_summary,ed.track,ed.merit_band].join(' ').toLowerCase().includes(search);
+      });
+    }
+
+    function renderWorkstation() {
+      $('view-title').textContent = 'Case Workstation';
+      $('view-subtitle').textContent = 'Review, override, request information and progress matters quickly.';
+      $('top-actions').innerHTML =
+        '<button class="btn primary" onclick="openNewCaseModal()">New Case</button>' +
+        '<button class="btn ghost" onclick="fetchCases(true)">Refresh</button>';
+      const rows = filteredCases();
+      const selected = casesData.find(c => c.id === selectedCaseId) || rows[0] || null;
+      if (selected) selectedCaseId = selected.id;
+      $('main').innerHTML =
+        '<div class="workstation"><section class="panel queue"><div class="queue-controls"><input class="field" id="case-search" placeholder="Search name, reference, employer or contact..." value="' + attr(caseSearchQuery) + '" oninput="setCaseSearch(this.value, \'workstation\')"/><div class="filters">' +
+        chip('all','All') + chip('active','Active') + chip('review','Review') + chip('info','Needs Info') + chip('payment','Awaiting Payment') + chip('paid','Paid – Ready') + chip('drafting','Drafting') + chip('pending','Pending Review') + chip('approved','Approved') + chip('wp','WP') + chip('high','High Merit') +
+        '</div></div><div class="case-list">' +
+        (rows.length ? rows.map(c => caseCard(c, c.id === selectedCaseId)).join('') : '<div class="loader">No cases match this queue.</div>') +
+        '</div></section><section class="centre">' +
+        (selected ? selectedHtml(selected) : '<div class="card empty">Select or create a case to begin.</div>') +
+        '</section><aside class="right">' +
+        (selected ? sideHtml(selected) : '') +
+        '</aside></div>';
+      if (selected) setTimeout(() => loadAiUsage(selected.id), 0);
+    }
+
+    function chip(f, l) {
+      return '<button class="chip ' + (currentQueueFilter === f ? 'active' : '') + '" onclick="setQueueFilter(\'' + f + '\')">' + l + '</button>';
+    }
+
+    function caseCard(c, active = false) {
+      const f = facts(c);
+      const ed = effective(c);
+      const st = statusOf(c);
+      const name = f.client_name || c.client_name || 'Anonymous Client';
+      const sum = f.incident_description || c.issue_summary || ed.recommended_next_step || 'No summary captured yet.';
+      return '<div class="case-card ' + (active ? 'active' : '') + '" onclick="selectCase(\'' + c.id + '\')"><div class="case-row"><div><div class="case-name">' + esc(name) + '</div><div class="case-id">' + esc(f.case_reference || c.case_reference || '') + '</div></div>' + statusBadge(st) + '</div><div class="case-summary">' + esc(sum.slice(0, 120)) + (sum.length > 120 ? '...' : '') + '</div><div class="badges"><span class="badge blue">' + esc(ed.track || 'track?') + '</span><span class="badge ' + meritClass(ed.merit_band) + '">' + esc(ed.merit_band || 'review') + '</span>' + (bool(ed.wp_eligible) ? '<span class="badge green">WP</span>' : '') + (f.admin_override?.overridden ? '<span class="badge purple">override</span>' : '') + '</div></div>';
+    }
+
+    function setCaseSearch(value, source = 'workstation') {
+      caseSearchQuery = String(value || '');
+      if (source === 'dashboard') {
+        renderDashboard();
+        const input = $('dashboard-case-search');
+        if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+      } else {
+        renderWorkstation();
+        const input = $('case-search');
+        if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+      }
+    }
+
+    function clearCaseSearch() {
+      caseSearchQuery = '';
+      render();
+    }
+
+    function selectCase(id) { selectedCaseId = id; currentView = 'workstation'; render(); }
+
+    function statusBadge(s) {
+      const map = { archived:['Archived','red'], needs_info:['Needs Info','amber'], needs_more_info:['Needs More Info','amber'], jurisdiction_triage:['Jurisdiction Triage','purple'], awaiting_mandate_acceptance:['Awaiting Mandate','amber'], awaiting_payment_consent:['Awaiting Client Consent','amber'], payment_pending:['Awaiting Payment','amber'], paid_ready_for_drafting:['Paid – Ready to Draft','green'], drafting_in_progress:['Drafting','blue'], draft_ready_for_review:['Draft Ready for VRS Review','amber'], attorney_review:['Review','purple'], pending_review:['Draft Review','amber'], awaiting_client_approval:['Awaiting Client Approval','amber'], client_changes_requested:['Client Changes Requested','amber'], client_approved:['Client Approved','green'], approved:['Approved – Ready to Send','green'], send_failed:['Send Failed','red'], letter_send_failed:['Send Failed','red'], sent:['Letter Sent','green'], letter_sent:['Letter Sent','green'], needs_drafting:['Drafting','blue'], advisory_only:['Advisory Only','blue'], new:['New','blue'] };
+      const item = map[s] || [s, 'blue'];
+      return '<span class="badge ' + item[1] + '">' + esc(item[0]) + '</span>';
+    }
+
+    function meritClass(b) {
+      b = String(b || '').toUpperCase();
+      if (b.includes('HIGH')) return 'green';
+      if (b.includes('MEDIUM')) return 'amber';
+      if (b.includes('LOW') || b.includes('NO')) return 'red';
+      return 'blue';
+    }
+
+    function selectedHtml(c) {
+      const f = facts(c);
+      const ed = effective(c);
+      return '<div class="card"><div class="case-head"><div><h2>' + esc(f.client_name || c.client_name || 'Anonymous Client') + '</h2><div class="case-id"><strong>Reference: ' + esc(f.case_reference || c.case_reference || '—') + '</strong> · Internal ID: ' + esc(c.id) + ' · Updated ' + esc(date(c.updated_at)) + '</div></div><div class="mini-actions">' + paymentAction(c) + '<button class="btn warn" onclick="openOverrideModal()">Override Decision</button><button class="btn primary" onclick="openRequestInfoModal()">Request Info</button><button class="btn ghost" onclick="saveCaseFacts(\'' + c.id + '\')">Save Facts</button></div></div><div class="fact-grid">' +
+        fact('Employer', f.employer_name) + fact('Client Email', f.client_email) + fact('WhatsApp', f.whatsapp_number || f.contact_info || c.contact_info) + fact('Incident Date', f.incident_date) + fact('Employment Status', f.employment_status) + fact('Incident Description', f.incident_description || c.issue_summary, true) +
+        '</div></div>' + determinationCard(f) + '<div class="card" id="ai-usage-card"><h3>AI Usage Audit</h3><div class="loader">Loading Claude/Gemini usage…</div></div><div class="card"><h3>Case Facts - Editable</h3>' + editableFacts(c) + '<div style="display:flex;justify-content:flex-end;gap:10px;margin-top:14px"><button class="btn danger" onclick="archiveCase(\'' + c.id + '\')">Archive</button><button class="btn primary" onclick="saveCaseFacts(\'' + c.id + '\')">Save Case Details</button></div></div><div class="card"><h3>Decision Control</h3><div class="decision-grid"><div class="decision"><h4>Justine / Original</h4>' + decisionSummary(f.justine_decision || f) + '</div><div class="decision"><h4>Effective Firm Decision</h4>' + decisionSummary(ed) + (f.admin_override?.reason ? '<div class="timeline-item" style="margin-top:12px"><strong>Override reason</strong>' + esc(f.admin_override.reason) + '</div>' : '') + '</div></div></div>' + letterCard(c);
     }
 
     function paymentAction(c) {

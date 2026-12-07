@@ -1,0 +1,42 @@
+name: AI Usage Audit
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'supabase/ai_usage_events.sql'
+      - 'netlify/functions/lib/aiUsage.js'
+      - 'netlify/functions/lib/llmGovernance.js'
+      - 'netlify/functions/lib/intakeConversation.js'
+      - 'netlify/functions/lib/determinationExplanation.js'
+      - 'netlify/functions/generate_letter-background.js'
+      - 'netlify/functions/ask.js'
+      - 'netlify/functions/get_ai_usage.js'
+      - 'netlify/functions/lib/whatsappConversation.js'
+      - 'admin-workstation.html'
+      - 'index.html'
+      - 'scripts/ai-usage-audit-harness.js'
+      - '.github/workflows/ai-usage-audit.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/ai_usage_events.sql'
+      - 'netlify/functions/**'
+      - 'admin-workstation.html'
+      - 'index.html'
+      - 'scripts/ai-usage-audit-harness.js'
+      - '.github/workflows/ai-usage-audit.yml'
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install dependencies
+        run: npm install --ignore-scripts
+      - name: Run AI usage audit harness
+        run: node scripts/ai-usage-audit-harness.js

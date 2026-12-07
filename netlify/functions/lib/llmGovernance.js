@@ -1,5 +1,6 @@
 const { getClaudeModel, anthropicHeaders, modelAuditMetadata } = require('./claudeConfig');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
+const { recordAiUsage } = require('./aiUsage');
 
 const GOVERNANCE_GEMINI_MODEL = process.env.GOVERNANCE_GEMINI_MODEL || 'gemini-3.8-flash';
 const { markClaudeInference } = require('./factProvenance');
@@ -335,7 +336,7 @@ system: 'Return valid JSON only. You are a legal intake classification and data 
 
   const data = await response.json();
   const text = (data.content || []).map(item => item.text || '').join('\n').trim();
-  return parseJsonOnly(text);
+  return { parsed: parseJsonOnly(text), usage: data.usage || {}, requestId: data.id || null };
 }
 
 async function callGemini(prompt) {
@@ -350,17 +351,29 @@ async function callGemini(prompt) {
   const result = await model.generateContent([
     { text: 'Return valid JSON only. You are a legal intake classification and data extraction layer, not a legal adviser.\n\n' + prompt }
   ]);
-  return parseJsonOnly(result.response.text());
+  return {
+    parsed: parseJsonOnly(result.response.text()),
+    usage: result.response.usageMetadata || {},
+    requestId: result.response.responseId || null
+  };
 }
 
-async function classifyAndHydrateMatter({ narrative = '', existingFacts = {} }) {
+async function classifyAndHydrateMatter({
+  narrative = '',
+  existingFacts = {},
+  supabase = null,
+  caseId = null,
+  clientReference = null,
+  correlationId = null,
+  purpose = 'governance'
+}) {
   const prompt = buildGovernancePrompt({ narrative, existingFacts });
   const startedAt = new Date().toISOString();
   let claudeError = null;
 
   try {
-    const raw = await callClaude(prompt);
-    const governance = normaliseGovernance(raw, 'claude');
+    const claudeResult = await callClaude(prompt);
+    const governance = normaliseGovernance(claudeResult.parsed, 'claude');
     governance.log = {
       provider: 'anthropic',
       model: getClaudeModel(),
@@ -368,16 +381,25 @@ async function classifyAndHydrateMatter({ narrative = '', existingFacts = {} }) 
       completed_at: new Date().toISOString(),
       status: 'success',
       input_summary: String(narrative || '').slice(0, 500),
-      output: governance.raw_response
+      output: governance.raw_response,
+      usage: claudeResult.usage || null,
+      provider_request_id: claudeResult.requestId || null
     };
+    await recordAiUsage(supabase, {
+      provider: 'anthropic', model: getClaudeModel(), purpose,
+      usage: claudeResult.usage, caseId, clientReference, correlationId,
+      status: 'success', providerRequestId: claudeResult.requestId,
+      startedAt, completedAt: governance.log.completed_at,
+      metadata: { source: 'governance', fallback: false }
+    });
     return governance;
   } catch (error) {
     claudeError = error;
   }
 
   try {
-    const raw = await callGemini(prompt);
-    const governance = normaliseGovernance(raw, 'gemini');
+    const geminiResult = await callGemini(prompt);
+    const governance = normaliseGovernance(geminiResult.parsed, 'gemini');
     governance.log = {
       provider: 'google',
       model: GOVERNANCE_GEMINI_MODEL,
@@ -387,8 +409,17 @@ async function classifyAndHydrateMatter({ narrative = '', existingFacts = {} }) 
       fallback_from: 'anthropic',
       fallback_reason: claudeError?.message || 'Anthropic governance unavailable',
       input_summary: String(narrative || '').slice(0, 500),
-      output: governance.raw_response
+      output: governance.raw_response,
+      usage: geminiResult.usage || null,
+      provider_request_id: geminiResult.requestId || null
     };
+    await recordAiUsage(supabase, {
+      provider: 'google', model: GOVERNANCE_GEMINI_MODEL, purpose,
+      usage: geminiResult.usage, caseId, clientReference, correlationId,
+      status: 'success_fallback', providerRequestId: geminiResult.requestId,
+      startedAt, completedAt: governance.log.completed_at,
+      metadata: { source: 'governance', fallback_from: 'anthropic', fallback_reason: claudeError?.message || null }
+    });
     return governance;
   } catch (geminiError) {
     return {

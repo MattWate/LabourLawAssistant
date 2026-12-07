@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const { createClient } = require('@supabase/supabase-js');
 const { validateAndNormaliseDate } = require('./dateValidation');
 const { CONSENT_CONFIG, consentSnapshot, mandateAcceptanceSnapshot, paymentConsentSnapshot, whatsappConsentText } = require('./consentConfig');
@@ -476,6 +477,7 @@ function confirmationPrompt(pending = {}) {
 }
 
 async function runConversationalTurn({ facts, stepName, step, answer, nextStep }) {
+  facts._usage_correlation_id = facts._usage_correlation_id || ('wa-' + crypto.randomUUID());
   try {
     return await invokeAsk('intake_turn', {
       channel: 'whatsapp',

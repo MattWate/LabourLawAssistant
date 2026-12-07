@@ -118,7 +118,10 @@
     const buttonContainer = document.getElementById('button-input-container');
     const inputEl = document.getElementById('user-input');
 
-    let collectedFacts = { source: "web" };
+    let collectedFacts = {
+        source: "web",
+        _usage_correlation_id: (crypto?.randomUUID?.() || ("web-" + Date.now() + "-" + Math.random().toString(16).slice(2)))
+    };
     let activeCaseId = null;
     let consentConfig = {
         version: "1.0",
