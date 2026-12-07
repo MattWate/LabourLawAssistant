@@ -172,6 +172,24 @@ async function recordAiUsage(supabase, event = {}) {
   }
 }
 
+async function linkUsageToCase(supabase, { caseId, correlationId, clientReference = null } = {}) {
+  if (!supabase || !caseId || !correlationId) return { ok:false, skipped:true };
+  try {
+    const patch = { case_id: caseId };
+    if (clientReference) patch.client_reference = clientReference;
+    const { error } = await supabase
+      .from('ai_usage_events')
+      .update(patch)
+      .eq('correlation_id', correlationId)
+      .is('case_id', null);
+    if (error) throw error;
+    return { ok:true };
+  } catch (error) {
+    console.error('AI usage case-link failed:', { caseId, correlationId, message:error.message });
+    return { ok:false, error:error.message };
+  }
+}
+
 function summariseUsageRows(rows = []) {
   const summary = {
     calls: 0, input_tokens: 0, output_tokens: 0,
@@ -213,5 +231,6 @@ module.exports = {
   estimateCost,
   buildUsageEvent,
   recordAiUsage,
+  linkUsageToCase,
   summariseUsageRows
 };
