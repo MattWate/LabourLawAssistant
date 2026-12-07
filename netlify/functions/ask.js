@@ -15,7 +15,7 @@ const { retentionMetadata } = require('./lib/privacyGovernance');
 const { determineProductRoute } = require('./lib/productRouting');
 const { deadlineStatus, deadlineMessage } = require('./lib/intakeSafety');
 const { publicServiceRoute, publicServiceClientMessage } = require('./lib/publicServiceRouting');
-const { recordAiUsage } = require('./lib/aiUsage');
+const { recordAiUsage, linkUsageToCase } = require('./lib/aiUsage');
 
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
@@ -138,6 +138,11 @@ async function saveIntakeCheckpoint({ caseId, token, facts = {}, events = [] }) 
       letter_status: 'not_drafted'
     }).select().single();
     if (error) throw error;
+    await linkUsageToCase(supabase, {
+      caseId: data.id,
+      correlationId: cleanFacts._usage_correlation_id || null,
+      clientReference: data.client_reference || null
+    });
     return {
       caseId: data.id,
       caseReference: data.client_reference || caseReference(data.id, data.created_at),
@@ -718,6 +723,12 @@ exports.handler = async (event) => {
         if (error) throw error;
         data = inserted;
       }
+
+      await linkUsageToCase(supabase, {
+        caseId: data.id,
+        correlationId: usageCorrelationId,
+        clientReference: data.client_reference || null
+      });
 
       let whatsapp = { linked: false, reason: 'not_web_intake' };
       if (facts.source === 'web' || facts.whatsapp_number) {
