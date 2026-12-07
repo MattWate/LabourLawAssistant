@@ -1,4 +1,7 @@
 const { getClaudeModel, anthropicHeaders, modelAuditMetadata } = require('./claudeConfig');
+const { GoogleGenerativeAI } = require('@google/generative-ai');
+
+const GOVERNANCE_GEMINI_MODEL = process.env.GOVERNANCE_GEMINI_MODEL || 'gemini-2.0-flash';
 const { markClaudeInference } = require('./factProvenance');
 
 const TRACK_TO_CATEGORY = {
@@ -335,9 +338,25 @@ system: 'Return valid JSON only. You are a legal intake classification and data 
   return parseJsonOnly(text);
 }
 
+async function callGemini(prompt) {
+  if (!process.env.GEMINI_API_KEY) {
+    throw new Error('GEMINI_API_KEY is not configured');
+  }
+  const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+  const model = genAI.getGenerativeModel({
+    model: GOVERNANCE_GEMINI_MODEL,
+    generationConfig: { responseMimeType: 'application/json' }
+  });
+  const result = await model.generateContent([
+    { text: 'Return valid JSON only. You are a legal intake classification and data extraction layer, not a legal adviser.\n\n' + prompt }
+  ]);
+  return parseJsonOnly(result.response.text());
+}
+
 async function classifyAndHydrateMatter({ narrative = '', existingFacts = {} }) {
   const prompt = buildGovernancePrompt({ narrative, existingFacts });
   const startedAt = new Date().toISOString();
+  let claudeError = null;
 
   try {
     const raw = await callClaude(prompt);
@@ -345,7 +364,7 @@ async function classifyAndHydrateMatter({ narrative = '', existingFacts = {} }) 
     governance.log = {
       provider: 'anthropic',
       model: getClaudeModel(),
-started_at: startedAt,
+      started_at: startedAt,
       completed_at: new Date().toISOString(),
       status: 'success',
       input_summary: String(narrative || '').slice(0, 500),
@@ -353,6 +372,25 @@ started_at: startedAt,
     };
     return governance;
   } catch (error) {
+    claudeError = error;
+  }
+
+  try {
+    const raw = await callGemini(prompt);
+    const governance = normaliseGovernance(raw, 'gemini');
+    governance.log = {
+      provider: 'google',
+      model: GOVERNANCE_GEMINI_MODEL,
+      started_at: startedAt,
+      completed_at: new Date().toISOString(),
+      status: 'success_fallback',
+      fallback_from: 'anthropic',
+      fallback_reason: claudeError?.message || 'Anthropic governance unavailable',
+      input_summary: String(narrative || '').slice(0, 500),
+      output: governance.raw_response
+    };
+    return governance;
+  } catch (geminiError) {
     return {
       source: 'fallback',
       ok: false,
@@ -369,12 +407,12 @@ started_at: startedAt,
       normalized_english_interpretation: null,
       compatibility: { category: 'Ambiguous', dismissal_reason_type: null, advisory_topic: null, confidence: 0 },
       log: {
-        provider: 'anthropic',
-        model: getClaudeModel(),
-started_at: startedAt,
+        provider: 'multi-provider',
+        model: `${getClaudeModel()} -> ${GOVERNANCE_GEMINI_MODEL}`,
+        started_at: startedAt,
         completed_at: new Date().toISOString(),
-        status: 'failed_or_not_configured',
-        error: error.message,
+        status: 'failed_all_providers',
+        error: `Anthropic: ${claudeError?.message || 'unavailable'} | Gemini: ${geminiError.message}`,
         input_summary: String(narrative || '').slice(0, 500)
       }
     };
@@ -384,6 +422,7 @@ started_at: startedAt,
 function mergeGovernanceFacts(existingFacts = {}, governance = {}) {
   const hydrated = governance?.hydrated_facts || {};
   const merged = { ...existingFacts };
+  const inferenceSource = governance.source === 'gemini' ? 'gemini_inference' : governance.source === 'claude' ? 'claude_inference' : 'ai_inference';
 
   Object.entries(hydrated).forEach(([key, value]) => {
     if (value === undefined || value === '' || value === null) return;
@@ -391,7 +430,7 @@ function mergeGovernanceFacts(existingFacts = {}, governance = {}) {
       merged[key] = value;
       const confidence = Number(governance.confidence_per_field?.[key] ?? governance.confidence ?? 0);
       Object.assign(merged, markClaudeInference(merged, key, {
-        source: 'claude_inference',
+        source: inferenceSource,
         confidence
       }));
     }
@@ -399,17 +438,17 @@ function mergeGovernanceFacts(existingFacts = {}, governance = {}) {
 
   if (governance.primary_track && !merged.track) {
     merged.track = governance.primary_track;
-    Object.assign(merged, markClaudeInference(merged, 'track', { confidence: governance.confidence }));
+    Object.assign(merged, markClaudeInference(merged, 'track', { source: inferenceSource, confidence: governance.confidence }));
   }
   if (governance.secondary_track && !merged.secondary_track) {
     merged.secondary_track = governance.secondary_track;
-    Object.assign(merged, markClaudeInference(merged, 'secondary_track', { confidence: governance.confidence }));
+    Object.assign(merged, markClaudeInference(merged, 'secondary_track', { source: inferenceSource, confidence: governance.confidence }));
   }
   if (governance.advisory_topic && !merged.advisory_topic) {
     merged.advisory_topic = ADVISORY_TOPIC_MAP[governance.advisory_topic] || governance.advisory_topic;
     merged.ancillary_topic = merged.advisory_topic;
-    Object.assign(merged, markClaudeInference(merged, 'advisory_topic', { confidence: governance.confidence }));
-    Object.assign(merged, markClaudeInference(merged, 'ancillary_topic', { confidence: governance.confidence }));
+    Object.assign(merged, markClaudeInference(merged, 'advisory_topic', { source: inferenceSource, confidence: governance.confidence }));
+    Object.assign(merged, markClaudeInference(merged, 'ancillary_topic', { source: inferenceSource, confidence: governance.confidence }));
   }
 
   const confirmedFlags = Array.isArray(existingFacts.override_flags) ? existingFacts.override_flags : [];
@@ -418,7 +457,7 @@ function mergeGovernanceFacts(existingFacts = {}, governance = {}) {
   if (Array.isArray(governance.override_flags) && governance.override_flags.length) {
     merged._candidate_override_flags = [...new Set(governance.override_flags)];
     Object.assign(merged, markClaudeInference(merged, '_candidate_override_flags', {
-      source: 'claude_inference',
+      source: inferenceSource,
       confidence: governance.confidence
     }));
   }

@@ -373,6 +373,20 @@ exports.handler = async (event) => {
         return json(400, { error: 'The recorded client email appears to be employer-controlled. Add a personal client email before release.' });
       }
     }
+
+    // Atomically claim this exact approved release before generating/sending.
+    // This prevents two near-simultaneous Release clicks from both emailing the employer.
+    const releaseClaimedAt = new Date().toISOString();
+    const { data: releaseClaimRows, error: releaseClaimError } = await supabase.from('cases').update({
+      status: 'letter_releasing',
+      letter_status: 'release_in_progress',
+      updated_at: releaseClaimedAt
+    }).eq('id', caseId).eq('letter_status', 'client_approved').select('id');
+    if (releaseClaimError) throw releaseClaimError;
+    if (!releaseClaimRows?.length) {
+      return json(409, { error: 'This letter is already being released or its release state has changed. Refresh the case before trying again.' });
+    }
+
     let releasedPdf;
     let emailResult;
     try {

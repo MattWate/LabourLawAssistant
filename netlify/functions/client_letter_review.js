@@ -197,13 +197,16 @@ exports.handler = async (event) => {
         client_requested_changes: null,
         wp_letter_status: 'CLIENT_APPROVED'
       };
-      const { error } = await supabase.from('cases').update({
+      const { data: approvalRows, error } = await supabase.from('cases').update({
         status: 'client_approved_ready_to_send',
         letter_status: 'client_approved',
         case_facts: updatedFacts,
         updated_at: now
-      }).eq('id', caseData.id);
+      }).eq('id', caseData.id).eq('letter_status', 'awaiting_client_approval').select('id');
       if (error) throw error;
+      if (!approvalRows?.length) {
+        return json(409, { error: 'This review has already been completed or changed. Refresh the review link before trying again.' });
+      }
       return json(200, { success: true, outcome: 'approved', message: 'Thank you. VRS has recorded your approval.' });
     }
 
@@ -234,13 +237,16 @@ exports.handler = async (event) => {
         wp_letter_status: 'CLIENT_CHANGES_REQUESTED'
       };
 
-      const { error } = await supabase.from('cases').update({
+      const { data: changeRows, error } = await supabase.from('cases').update({
         status: 'client_changes_requested',
         letter_status: 'client_changes_requested',
         case_facts: updatedFacts,
         updated_at: now
-      }).eq('id', caseData.id);
+      }).eq('id', caseData.id).eq('letter_status', 'awaiting_client_approval').select('id');
       if (error) throw error;
+      if (!changeRows?.length) {
+        return json(409, { error: 'This review has already been completed or changed. Refresh the review link before trying again.' });
+      }
 
       try {
         await queueRevision(event, caseData.id);
