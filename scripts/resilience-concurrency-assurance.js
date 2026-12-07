@@ -116,6 +116,16 @@ function run(file){
     return 'send is cryptographically bound to client-approved and previewed text';
   });
 
+  await check('AI provider resilience','No retired Gemini 2.0 Flash runtime remains',()=>{
+    const governance=read('netlify/functions/lib/llmGovernance.js');
+    const askRuntime=read('netlify/functions/ask.js');
+    assert(!governance.includes('gemini-2.0-flash'),'retired Gemini 2.0 model remains in governance');
+    assert(!askRuntime.includes('gemini-2.0-flash'),'retired Gemini 2.0 model remains in classification fallback');
+    assert(governance.includes('gemini-3.8-flash'),'Gemini 3.8 governance fallback not configured');
+    assert(askRuntime.includes('gemini-3.8-flash'),'Gemini 3.8 classification fallback not configured');
+    return 'governance and compatibility fallback use current Gemini 3.8 Flash runtime';
+  });
+
   await check('Service resilience','Unexpected backend failures are client-safe',()=>{
     assert(ask.includes("code: 'SERVICE_UNAVAILABLE'"),'service-unavailable envelope missing');
     assert(ask.includes('support_reference: supportReference'),'support reference missing');
